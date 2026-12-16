@@ -1,0 +1,154 @@
+
+.tabletable {
+  padding-bottom: 0;
+
+  .tabulator {
+    .tabulator-header {
+      .tabulator-col.select-row-col {
+        box-shadow: inset 0 -1px var(--border-subtle);
+        background: var(--editor-bg);
+        border-right: 0;
+        .tabulator-col-content {
+          padding-left: 0;
+          text-align: center;
+          padding-right: 0;
+        }
+        cursor: pointer;
+        span.material-icons {
+          font-size: inherit;
+          line-height: inherit;
+        }
+        &:hover {
+          span.material-icons {
+            color: var(--primary-text)
+          }
+        }
+      }
+    }
+
+    .tabulator-table {
+          .tabulator-cell.select-row-col {
+            border-radius: 0;
+            padding-left: 0;
+            padding-right: 0;
+            text-align: center;
+            font-size: 0.8em;
+            // color: $text-lighter;
+            background: var(--editor-bg);
+            color: var(--text-muted);
+            border: 0;
+            box-shadow: inset -1px 0px var(--border-subtle);
+            .row-handle {
+              display: none;
+              font-size: 0.8rem;
+              line-height: inherit;
+            }
+            &:hover {
+              background: var(--table-cell-bg-hover);
+              .row-handle {
+                display: inline-block;
+              }
+            }
+          }
+
+          .tabulator-row.tabulator-selectable.tabulator-selected {
+            .select-row-col {
+              background: var(--table-cell-selected-bg) !important;
+              font-weight: bolder;
+            }
+          }
+
+    }
+
+  }
+
+  .empty-placeholder {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    font-weight: bold;
+    font-size: 1.5rem;
+    color: var(--text);
+  }
+
+  .table-view-wrapper {
+    min-height: 0;
+    display: flex;
+    height: 100%;
+    width: 100%;
+  }
+
+  .statusbar {
+    position: relative;
+  }
+}
+
+// Toolbar above the grid (structure, notices, edits and table actions)
+// ------------------------------
+.tabletable .table-toolbar,
+.table-builder .table-toolbar,
+.query-editor .table-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 38px;
+  padding: 0.3rem 0.6rem;
+  box-shadow: inset 0 -1px var(--border-color, var(--gray-a4));
+
+  .table-toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .table-toolbar-actions {
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+  .table-toolbar-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0 0.3rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-dark);
+    .material-icons {
+      font-size: 17px;
+      color: var(--text-light);
+    }
+  }
+
+  @include toolbar-controls;
+}
+
+// Table view: actions and the row filter share a single bar
+.tabletable .table-toolbar.table-toolbar-single {
+  align-items: flex-start;
+  min-height: 0;
+  padding: 0.2rem 0.5rem;
+
+  .table-toolbar-group {
+    min-height: 34px;
+  }
+  .btn.btn-icon {
+    padding: 0 0.3rem;
+  }
+  .table-toolbar-filter {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    background: transparent;
+    .filter-group {
+      padding: 0.2rem 0.25rem;
+    }
+  }
+}
+
+// Paginator stays centred now that the right side of the bar is empty
+.global-status-bar .statusbar-spacer {
+  min-width: 33.3333%;
+}

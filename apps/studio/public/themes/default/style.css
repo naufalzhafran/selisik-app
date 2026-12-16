@@ -1,0 +1,106 @@
+.light-theme {
+  --background: #ffffff;
+  --editor-font-weight: 500;
+  --table-cell-edited-bg: var(--yellow-bg-hover-a);
+
+  /* Syntax colors shared with ProxaLens */
+  --syntax-keyword: #2563eb;
+  --syntax-string: #15803d;
+  --syntax-constant: #c2410c;
+  --syntax-literal: #a21caf;
+}
+
+.dark-theme {
+  --background: #1c1c1f;
+
+  --syntax-keyword: #7fb4ff;
+  --syntax-string: #7ed99a;
+  --syntax-constant: #ffad5c;
+  --syntax-literal: #e58ad3;
+
+  --base-pink: #ff78f7;
+  --base-blue: #4ad0ff;
+  --table-cell-edited-bg: var(--yellow-bg-active-a);
+}
+
+.light-theme,
+.dark-theme {
+  /* Cool neutral grays and an indigo accent, matching ProxaLens. */
+  --base-gray: #6b6b76;
+  --base-accent: #5b5bd6;
+
+  --selection-bg: var(--primary-a4);
+  --link-fg: var(--primary-text);
+
+  --orange-contrast: #000;
+  --red-contrast: #000;
+  --pink-contrast: #000;
+  --purple-contrast: #000;
+
+  /* ===== Editor ===== */
+
+  /* Matches and markers */
+  --editor-matchingbracket-fg: #999977;
+  --editor-matchingbracket-bg: rgba(153, 153, 119, 0.2);
+  --editor-fatcursor-bg: #77ee77;
+
+  /* ===== Color Syntax ===== */
+
+  --syntax-decorator: #75715e;
+  --syntax-link: #ae81ff;
+
+  /* Keywords */
+  --editor-modifier-fg: #66d9ef;
+  --editor-self-fg: #fd971f;
+  --editor-standard-fg: #66d9ef;
+
+  /* Strings */
+  --editor-special-string-fg: var(--success-text);
+  --editor-character-fg: var(--success-text);
+  --editor-attributeValue-fg: var(--success-text);
+  --editor-regexp-fg: #ee5555;
+  --editor-escape-fg: #ae81ff;
+
+  /* Constants */
+  --editor-bool-fg: var(--syntax-literal);
+  --editor-null-fg: var(--syntax-literal);
+  --editor-atom-fg: var(--syntax-literal);
+  --editor-color-fg: #ae81ff;
+  --editor-enumMember-fg: #4488ff;
+
+  /* Variables and functions */
+  --editor-variableName-fg: var(--text-contrast);
+  --editor-sql-alias-fg: var(--text-contrast);
+  --editor-name-fg: var(--text-contrast);
+  --editor-definition-fg: #fd971f;
+  --editor-property-fg: #9cdcfe;
+  --editor-method-fg: #4488ee;
+  --editor-parameter-fg: #2288dd;
+
+  /* Types */
+  --editor-attributeName-fg: var(--info-text);
+  --editor-typeParameter-fg: #00aaaa;
+  --editor-class-fg: #4ec9b0;
+  --editor-className-fg: #4ec9b0;
+  --editor-interface-fg: #00cc88;
+  --editor-struct-fg: #00bb99;
+  --editor-enum-fg: #00aa77;
+  --editor-namespace-fg: #7a7a7a;
+  --editor-changed-fg: #e6db74;
+
+  /* Decorators and metadata */
+  --editor-decorator-fg: #cc33cc;
+  --editor-macro-fg: #8855dd;
+  --editor-event-fg: #5555ff;
+
+  /* Diffs and errors */
+  --editor-deleted-fg: #f92672;
+
+  /* Comments */
+  --editor-comment-fg: #75715e;
+  --editor-labelName-fg: #c8c8c8;
+
+  /* Punctuation */
+  --editor-bracket-fg: var(--text);
+  --editor-strikethrough-fg: var(--text);
+}

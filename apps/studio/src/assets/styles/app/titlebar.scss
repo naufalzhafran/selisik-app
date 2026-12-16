@@ -1,0 +1,268 @@
+$titlebar-actions-height:   30px;
+$titlebar-height:           40px;
+// Room for the macOS traffic lights (positioned in WindowBuilder.ts)
+$titlebar-mac-inset:        80px;
+
+.titlebar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 $gutter-h;
+  margin: 0;
+  min-height: $titlebar-height;
+  height: $titlebar-height;
+  z-index: 100;
+  -webkit-app-region: drag;
+  .titlebar-icon {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    display: flex;
+    -webkit-app-region: no-drag;
+    // width: 120px;
+    img {
+      height: 30px;
+      width: 32px;
+      padding: $gutter-h 0;
+      -webkit-app-region: drag;
+    }
+    .flyout-nav {
+      z-index: 1;
+      -webkit-app-region: no-drag;
+      li > a, .menu-item {
+        -webkit-app-region: no-drag;
+      }
+    }
+  }
+  x-menubar {
+    margin: -11px 0;
+  }
+  &.mac:not(.fullscreen) {
+    padding-left: $titlebar-mac-inset;
+  }
+
+  // Connection pill, left of the toolbar
+  .titlebar-workspace {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 32%;
+    -webkit-app-region: no-drag;
+    .connection-button {
+      min-width: 0;
+      > .btn {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        height: 28px;
+        min-width: 0;
+        max-width: 100%;
+        margin: 0;
+        padding: 0 0.6rem 0 0.5rem;
+        border-radius: 8px;
+        background: var(--gray-a3);
+        color: var(--text-dark);
+        box-shadow: inset 0 0 0 1px var(--gray-a4);
+        font-size: 0.8rem;
+        font-weight: 600;
+        text-transform: none;
+        &:hover {
+          background: var(--gray-a4);
+        }
+        > .material-icons {
+          display: none;
+        }
+        // Status dot in the connection's colour (green when it has none)
+        &::before {
+          content: '';
+          flex-shrink: 0;
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          background: var(--connection-color, var(--success-solid-bg, #30a46c));
+          box-shadow: 0 0 0 3px rgb(from var(--connection-color, #30a46c) r g b / 0.2);
+        }
+        .connection-name {
+          min-width: 0;
+        }
+        .connection-type {
+          flex-shrink: 0;
+          margin: 0;
+          padding: 1px 6px;
+          border-radius: 4px;
+          background: var(--gray-a4);
+          color: var(--text);
+          font-size: 0.68rem;
+          font-weight: 500;
+          line-height: 1.4;
+          text-transform: lowercase;
+        }
+      }
+      x-menu {
+        width: 220px;
+        .material-icons {
+          font-size: 18px;
+        }
+      }
+    }
+  }
+
+  // Command-palette style search, centred
+  .titlebar-search {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    max-width: 420px;
+    min-width: 0;
+    height: 28px;
+    margin: 0 auto;
+    padding: 0 0.4rem 0 0.6rem;
+    border: none;
+    border-radius: 8px;
+    background: var(--gray-a3);
+    box-shadow: inset 0 0 0 1px var(--gray-a3);
+    color: var(--text-light);
+    font-size: 0.8rem;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: background 0.12s ease-in-out;
+    &:hover {
+      background: var(--gray-a4);
+      color: var(--text);
+    }
+    .material-icons {
+      font-size: 16px;
+    }
+    .titlebar-search-label {
+      flex: 1 1 auto;
+      min-width: 0;
+      text-align: left;
+    }
+    kbd {
+      flex-shrink: 0;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--gray-a3);
+      font-family: inherit;
+      font-size: 0.7rem;
+      color: var(--text-light);
+    }
+  }
+
+  .titlebar-title {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    font-size: 0.85rem;
+    line-height: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    > span {
+      padding-left: 1rem;
+      padding-right: 1rem;
+    }
+    &.has-search {
+      display: flex;
+      width: 100%;
+      line-height: normal;
+      -webkit-app-region: no-drag;
+    }
+  }
+  &.fullscreen .titlebar-title {
+    -webkit-app-region: no-drag;
+  }
+  .titlebar-actions {
+    margin-left: auto;
+    -webkit-app-region: no-drag;
+    &, .window-controls-container {
+      display: flex;
+    }
+    button {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      border-radius: 0;
+      color: inherit;
+      margin: 0;
+      z-index: 10;
+      box-shadow: none;
+      &:focus {
+        background: transparent;
+      }
+    }
+    .titlebar-actions-extra {
+      display: flex;
+      gap: 0.5rem;
+      margin-right: 0.75rem;
+      & > button {
+        height: auto;
+        align-self: center;
+        padding: 0;
+        i {
+          font-size: 1.35rem;
+        }
+      }
+    }
+    .window-controls-container  {
+      button {
+        padding: 0 0.75rem;
+        height: $titlebar-actions-height;
+      }
+    }
+    #maximize {
+      i {
+        font-size: 16px;
+      }
+      .maximized {
+        transform: rotate(180deg);
+      }
+      --btn-bg-hover: var(--info-solid-bg);
+    }
+    #quit {
+      --btn-bg-hover: var(--danger-solid-bg);
+    }
+  }
+
+  // If Windows
+  &.windows {
+    justify-content: space-between;
+    .titlebar-icon {
+      position: relative;
+      top: initial;
+      left: initial;
+      bottom: initial;
+    }
+  }
+}
+
+.titlebar-reveal {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 100vw;
+  height: 1px;
+  z-index: 999;
+}
+
+.titlebar-wrapper {
+  padding-block: 0;
+  box-shadow: inset 0 -1px var(--border-color, var(--gray-a4));
+  background: var(--titlebar-bg);
+  color: var(--titlebar-fg);
+  transition: background-color 0.15s ease-in-out, color 0.15s ease-in-out;
+  body.window-inactive & {
+    background-color: var(--titlebar-inactive-bg);
+    color: var(--titlebar-inactive-fg);
+  }
+  & .titlebar.windows.fullscreen {
+    display: none;
+    -webkit-app-region: no-drag;
+  }
+  &:hover .titlebar.windows.fullscreen {
+    display: flex;
+  }
+}
