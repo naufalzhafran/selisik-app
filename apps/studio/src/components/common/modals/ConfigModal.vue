@@ -20,6 +20,7 @@
 
 <script lang="ts">
 import Vue from "vue";
+import { mapState } from "vuex";
 import { AppEvent } from "@/common/AppEvent";
 import BaseModal from "@/components/common/modals/BaseModal.vue";
 import Config from "@/components/common/config/Config.vue";
@@ -43,6 +44,7 @@ export default Vue.extend({
     };
   },
   computed: {
+    ...mapState(["pluginManagerStatus"]),
     rootBindings() {
       return [
         { event: AppEvent.openAppearanceModal, handler: this.openAppearance },
@@ -50,10 +52,19 @@ export default Vue.extend({
       ];
     },
   },
+  watch: {
+    // Plugins start after the app is mounted, so $plugin may not exist yet
+    // here. The store status is always available.
+    pluginManagerStatus: {
+      handler(status) {
+        if (status === "failed-to-initialize") {
+          this.$noty.error("Failed to initialize plugin manager.");
+        }
+      },
+      immediate: true,
+    },
+  },
   mounted() {
-    if (this.$plugin.failedToInitialize) {
-      this.$noty.error("Failed to initialize plugin manager.");
-    }
     this.registerHandlers(this.rootBindings);
   },
   beforeDestroy() {

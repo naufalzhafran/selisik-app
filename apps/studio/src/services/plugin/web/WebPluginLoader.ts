@@ -177,7 +177,7 @@ export default class WebPluginLoader {
         case "getTableKeys":
         case "getOutgoingKeys":
           response.result = await this.utilityConnection.send(
-            'conn/getOutgoingKeys',
+            'conn/getTableKeys',
             { table: response.args.table, schema: response.args.schema }
           );
           break;
