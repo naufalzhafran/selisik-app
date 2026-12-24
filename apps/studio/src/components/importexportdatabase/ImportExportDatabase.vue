@@ -6,7 +6,7 @@
     <div class="not-supported">
       <div class="card-flat padding">
         <h3 class="card-title">
-          Beekeeper does not currently support Data Export for {{ dialectTitle }} ☹️
+          Data export is not supported for {{ dialectTitle }}
         </h3>
       </div>
     </div>

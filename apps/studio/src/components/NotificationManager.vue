@@ -53,7 +53,7 @@ export default Vue.extend({
               </div>
               <div class="noty-onboarding-body">
                 Double click the demo database to explore app features
-                or read the <a class="link" href="https://github.com/naufalzhafran/selisik#readme">README</a>.
+                or read the <a class="link" href="https://github.com/naufalzhafran/selisik-app#readme">README</a>.
               </div>`,
         closeWith: ['button'],
         layout: 'bottomRight',

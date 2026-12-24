@@ -3,10 +3,6 @@
 @import "noty/lib/noty";
 @import "tabulator-tables/dist/css/tabulator_midnight.css";
 @import "vue-select/dist/vue-select";
-@layer vendor {
-  @include meta.load-css("driver.js/dist/driver.css");
-}
-
 @import './app/normalize';
 @import './app/variables';
 @import './app/flex-grid';

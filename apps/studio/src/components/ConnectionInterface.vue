@@ -190,7 +190,7 @@
         </div>
 
         <small class="app-version">
-          <a href="https://github.com/naufalzhafran/selisik/releases/latest">Selisik {{ version }}</a>
+          <a href="https://github.com/naufalzhafran/selisik-app/releases/latest">Selisik {{ version }}</a>
         </small>
       </div>
     </div>

@@ -129,6 +129,7 @@ import Vue, { PropType } from "vue";
 import { Tree, TreeFolder } from "@beekeeperstudio/ui-kit/vue/tree";
 import { TreeExpansionModule } from '@/store/modules/sidebar/TreeExpansionModule';
 import { DataModules } from '@/store/DataModules';
+import ErrorAlert from '@/components/common/ErrorAlert.vue'
 import ContentPlaceholder from '@/components/common/loading/ContentPlaceholder.vue'
 import ContentPlaceholderText from '@/components/common/loading/ContentPlaceholderText.vue'
 import _ from 'lodash';
@@ -137,7 +138,7 @@ import rawLog from '@bksLogger';
 const log = rawLog.scope('LocalItemTreePicker');
 
 export default Vue.extend({
-  components: { Tree, TreeFolder, ContentPlaceholder, ContentPlaceholderText },
+  components: { Tree, TreeFolder, ErrorAlert, ContentPlaceholder, ContentPlaceholderText },
   data: () => {
     return {
       idTrackerPath: 'local/expandedIds',
@@ -254,17 +255,19 @@ export default Vue.extend({
           this.loadItems(ids),
           this.loadItemFolders(ids),
         ]);
-        const error = results.map((result) => result.error).find(Boolean);
-        if (error) {
-          // handle later
-        }
+        const error = results.map((result) => result?.error).find(Boolean) ?? null;
+        ids.forEach((id) => this.setFolderError(id, error));
       } finally {
         this.loadingFolderIds = _.difference(this.loadingFolderIds, ids);
       }
     },
     async unloadFolders(ids: number[]) {
+      ids.forEach((id) => this.setFolderError(id, null));
       this.unloadItems(ids);
       this.unloadItemFolders(ids);
+    },
+    setFolderError(id: number, error: Error | null) {
+      this.$set(this.errors, id, error);
     },
     isSelected(id: number) {
       return this.value.includes(id);

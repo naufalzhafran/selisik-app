@@ -63,11 +63,11 @@ export default class {
       const nu = {};
       nu.connectionType = 'sqlite'
       nu.defaultDatabase = platformInfo.appDbPath
-      nu.name = "Beekeeper's Database"
+      nu.name = "Selisik's Database"
       nu.labelColor = 'orange'
       await this.vueApp.$util.send('appdb/saved/save', { obj: nu });
     }
-    this.vueApp.$noty.success("Beekeeper's Database has been added to your Saved Connections")
+    this.vueApp.$noty.success("Selisik's Database has been added to your Saved Connections")
     this.vueApp.$store.dispatch('data/connections/load')
   }
 

@@ -8,12 +8,6 @@
       <i class="material-icons">error_outline</i>
       <div>
         {{ warning.message }}
-        <a
-          v-if="warning.link"
-          :href="warning.link"
-        >
-          {{ warning.linkText || 'Read more' }}
-        </a>
       </div>
     </div>
   </div>

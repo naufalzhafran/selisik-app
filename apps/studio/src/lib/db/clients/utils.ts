@@ -21,7 +21,7 @@ const log = logRaw.scope('db/util')
 
 export class ClientError extends Error {
   helpLink = null
-  constructor(message: string, helpLink: string) {
+  constructor(message: string, helpLink: string = null) {
     super(message)
     this.helpLink = helpLink
   }

@@ -58,9 +58,7 @@ export default class extends DefaultMenu {
       role: "help",
       submenu: [
         this.menuItems.keyboardShortcuts,
-        this.menuItems.opendocs,
         this.menuItems.support,
-        this.menuItems.gettingStartedGuide,
         { type: 'separator' },
         this.menuItems.addBeekeeper,
         this.menuItems.showUserConfig,

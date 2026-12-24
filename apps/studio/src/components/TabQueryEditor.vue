@@ -42,7 +42,6 @@
                   v-tooltip="getCommitModeVTooltip({
                     title: 'Manual commit mode',
                     description: 'Write actions will require you to manually commit your changes',
-                    learnMoreLink: 'https://docs.beekeeperstudio.io/user_guide/sql_editor/manual-transaction-management',
                   })"
                 >
                   <span class="togglebutton-content">
@@ -59,7 +58,6 @@
                   ...getCommitModeVTooltip({
                     title: `<i class='material-icons'>commit</i><span>Transaction active</span>`,
                     description: 'Once committed or rolled back, it will be deactivated.',
-                    learnMoreLink: 'https://docs.beekeeperstudio.io/user_guide/sql_editor/manual-transaction-management',
                     className: 'transaction-active',
                     show: showTransactionActiveTooltip,
                     onClose() {
@@ -273,7 +271,7 @@
               class="btn btn-flat btn-small"
             >Copy error</a>
             <a
-              @click.prevent="openTroubleshooting"
+              @click.prevent="openIssues"
               class="btn btn-flat btn-small"
             >Report issue</a>
           </div>
@@ -658,7 +656,6 @@
   import type { GridStatusbarPayload } from '@/services/plugin/web/MenuParams'
   import { selectedCells, visibleCells } from '@/common/tabulator'
 import { KeybindingPath } from '@/common/bksConfig/BksConfigProvider'
-  import { wait } from '@/shared/lib/wait'
   import ISavedQuery from '@/common/interfaces/ISavedQuery'
 
   const log = rawlog.scope('query-editor')
@@ -1509,20 +1506,13 @@ import { KeybindingPath } from '@/common/bksConfig/BksConfigProvider'
           this.$refs.table.rebuildColumns()
 
           if (!resultEditData.some((e) => e.editable)) {
-            this.$noty.warning("Editing results cannot be enabled because no primary keys are included in the query", {
-              buttons: [
-                Noty.button('Learn More', 'btn btn-primary', () => {
-                  window.main.openExternally('https://beekeeperstudio.io/user_guide_sql_editor/editing-data.md')
-                })
-              ]
-            })
+            this.$noty.warning("Editing results cannot be enabled because no primary keys are included in the query")
             this.$set(this.resultEditableMap, this.selectedResult, false)
             await this.$nextTick();
             return;
           }
         }
         this.editingResult = true;
-        wait(800).then(() => this.$tour.start("startedEditingResult"));
       },
       async saveChanges() {
         // This covers the instance where someone runs a query, toggles manual commit on, and then makes edits and tries to save them. This ensures it will then be inside a transaction
@@ -1911,7 +1901,6 @@ import { KeybindingPath } from '@/common/bksConfig/BksConfigProvider'
           if (found) {
             this.$store.dispatch('updateTables')
           }
-          wait(1200).then(() => this.$tour.start("ranQuerySuccessfully"));
         } catch (ex) {
           log.error(ex)
           if(this.running) {
@@ -2086,8 +2075,8 @@ import { KeybindingPath } from '@/common/bksConfig/BksConfigProvider'
         this.currentlySelectedQuery = selectedQuery;
         this.querySelectionError = error;
       },
-      openTroubleshooting() {
-        window.main.openExternally('https://docs.beekeeperstudio.io/support/troubleshooting/')
+      openIssues() {
+        window.main.openExternally('https://github.com/naufalzhafran/selisik-app/issues')
       },
       async copyQuerySelectionError() {
         await this.$native.clipboard.writeText(this.querySelectionError?.stack ?? this.querySelectionError?.message)
@@ -2198,14 +2187,12 @@ import { KeybindingPath } from '@/common/bksConfig/BksConfigProvider'
       getCommitModeVTooltip(options: {
         title: string;
         description: string;
-        learnMoreLink?: string;
         className?: string;
         show?: boolean;
         onClose?: () => void;
       }) {
         const actions = `
           <div class="actions">
-            ${options.learnMoreLink ? `<a href="${options.learnMoreLink}" class="btn btn-flat">Learn more</a>` : ''}
             ${options.show ? `<button class="btn btn-flat" data-close="true">Close</button>` : ''}
           </div>
         `;
@@ -2220,7 +2207,7 @@ import { KeybindingPath } from '@/common/bksConfig/BksConfigProvider'
 <div class="commit-mode-tooltip-content ${options.className || ''}">
   <h2>${options.title}</h2>
   <p>${options.description}</p>
-  ${(options.learnMoreLink || options.show) ? actions : ''}
+  ${options.show ? actions : ''}
   </div>
 </div>`,
           delay: { show: 750 },
@@ -2293,8 +2280,8 @@ import { KeybindingPath } from '@/common/bksConfig/BksConfigProvider'
     },
     created() {
       this.registerHandlers(this.rootBindings)
-    },
-    async mounted() {
+
+      // Set before the first render, because the shortcuts are bound to these.
       const {
         primaryFunc,
         secondaryFunc,
@@ -2308,7 +2295,8 @@ import { KeybindingPath } from '@/common/bksConfig/BksConfigProvider'
         primaryWrite: primaryWriteFunction,
         secondaryWrite: secondaryWriteFunc
       }
-
+    },
+    async mounted() {
       try {
         this.$set(this.tab, 'isLoading', true);
 

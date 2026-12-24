@@ -20,7 +20,6 @@ vi.mock("@azure/msal-node", () => ({
 vi.mock("@/common/appdb/models/token_cache", () => ({
   TokenCache: { findOneBy: vi.fn(async () => ({ id: 1, homeId: "home-id", cache: "" })) },
 }));
-vi.mock("axios", () => ({ default: {} }));
 
 import { AzureAuthService, RefreshingTokenCredential } from "@/lib/db/authentication/azure";
 import { AzureAuthType } from "@/lib/db/types";

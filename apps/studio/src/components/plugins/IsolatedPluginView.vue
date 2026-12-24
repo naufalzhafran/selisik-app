@@ -28,10 +28,9 @@
       <ol>
         <li>Upgrade your Selisik.</li>
         <li>
-          Or install an older plugin version manually (see
-          <a
-            href="https://docs.beekeeperstudio.io/user_guide/plugins/#installing-a-specific-plugin-version"
-          >instructions</a>).
+          Or turn off auto-update in Tools &gt; Manage Plugins, then replace the
+          contents of the plugin's folder with an older ZIP from its GitHub releases
+          and restart Selisik.
         </li>
       </ol>
     </div>

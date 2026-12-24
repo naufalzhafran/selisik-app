@@ -10,7 +10,7 @@ import {
 import { ExtensionManifest, Release } from "@/services/plugin/types";
 import { isValidManifestId } from "@/services/plugin/utils";
 import { ChecksumMismatchError, ManifestError, PathTraversalError } from "@/lib/errors";
-import extract from "extract-zip";
+import { extractZip } from "./extractZip";
 import { tmpdir } from "os";
 
 export type FileManagerOptions = {
@@ -79,7 +79,7 @@ async function extractArchive(
   extractDir: string
 ): Promise<void> {
   try {
-    await extract(archivePath, { dir: extractDir });
+    await extractZip(archivePath, extractDir);
   } catch (error) {
     log.error(`Error extracting archive: ${error.message}`);
     throw new Error(`Failed to extract archive: ${error.message}`);
@@ -123,7 +123,7 @@ export default class ExtensionFileManager<Manifest extends ExtensionManifest> {
         signal: options.signal,
         fileName: `${id}-${release.manifest.version}-${Date.now()}-tmp.zip`,
         headers: {
-          "User-Agent": "Beekeeper Studio",
+          "User-Agent": "Selisik",
         },
       });
 

@@ -34,8 +34,7 @@ JOIN
     countries ON cheeses.origin_country_id = countries.id;
 
 -- Links:
--- Beekeeper Studio Docs: https://docs.beekeeperstudio.io
--- Website: https://beekeeperstudio.io
+-- Website: https://github.com/naufalzhafran/selisik-app
 
 `, true)
 

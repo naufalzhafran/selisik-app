@@ -250,7 +250,7 @@ export function userConfigPath(): string {
 
 export const USER_CONFIG_TEMPLATE = `; Selisik user configuration
 ; Settings here override the defaults. Restart Selisik after saving.
-; Reference: https://docs.beekeeperstudio.io/user_guide/configuration/
+; All settings: https://github.com/naufalzhafran/selisik-app/blob/main/apps/studio/default.config.ini
 `;
 
 /**

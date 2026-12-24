@@ -17,10 +17,7 @@
           <div class="alert alert-info">
             <i class="material-icons-outlined">info</i>
             <div>
-              Providing certificate files is optional. By default Beekeeper will just trust the server certificate.
-              <external-link href="https://docs.beekeeperstudio.io/user_guide/connecting/connecting/#ssl">
-                Read More
-              </external-link>
+              Providing certificate files is optional. By default, the server certificate is trusted.
             </div>
           </div>
         </div>
@@ -103,7 +100,6 @@
 
 <script lang="ts">
 import FilePicker from '@/components/common/form/FilePicker.vue'
-import ExternalLink from '@/components/common/ExternalLink.vue'
 import ToggleFormArea from '../common/ToggleFormArea.vue'
 import { findClient } from '@/lib/db/clients'
 import { PropType } from 'vue'
@@ -124,7 +120,6 @@ export default {
   },
   components: {
     FilePicker,
-    ExternalLink,
     ToggleFormArea
   },
   data() {

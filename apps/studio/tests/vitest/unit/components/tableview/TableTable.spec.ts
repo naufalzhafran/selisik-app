@@ -416,3 +416,18 @@ describe("TableTable.vue — issue #4843 UX fixes", () => {
     expect(updateSidebarSpy).toHaveBeenCalled();
   });
 });
+
+describe("TableTable.vue — filters watcher", () => {
+  const filtersChanged = (TableTable as any).options.watch.filters;
+
+  it("leaves loading to Tabulator until the table is initialized", () => {
+    const tabulator = { initialized: false, setData: vi.fn() };
+
+    filtersChanged.call({ tabulator });
+    expect(tabulator.setData).not.toHaveBeenCalled();
+
+    tabulator.initialized = true;
+    filtersChanged.call({ tabulator });
+    expect(tabulator.setData).toHaveBeenCalledTimes(1);
+  });
+});

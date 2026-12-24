@@ -219,8 +219,8 @@ export const BeekeeperPlugin = {
   async promptJwtToken(connectionName?: string): Promise<{ token?: string; cancelled: boolean }> {
     return new Promise((resolve) => {
       const description = connectionName
-        ? `Paste a fresh CockroachDB JWT to connect to ${connectionName}. Beekeeper will send it as the password for this connection.`
-        : 'Paste a fresh CockroachDB JWT. Beekeeper will send it as the password for this connection.';
+        ? `Paste a fresh CockroachDB JWT to connect to ${connectionName}. It is sent as the password for this connection.`
+        : 'Paste a fresh CockroachDB JWT. It is sent as the password for this connection.';
       const title = "CockroachDB JWT";
 
       Vue.prototype.$modal.show('input-ephemeral-modal', {

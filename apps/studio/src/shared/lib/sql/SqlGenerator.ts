@@ -1,17 +1,8 @@
 import { Dialect, KnexDialect, Schema, SchemaItem } from '../dialects/models'
 import {Knex} from 'knex'
 import knexlib from 'knex'
-// Cassandra needs this to run since it is the only one we use NOT supported out of the box by Knex
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const CassandraKnex = require('cassandra-knex/dist/cassandra_knex.cjs')
 import { BigQueryClient } from '../knex-bigquery'
-import { Client_DuckDB } from '@shared/lib/knex-duckdb'
-import { ClickhouseKnexClient } from "@shared/lib/knex-clickhouse";
-import Client_Firebird from '@shared/lib/knex-firebird'
-import Client_Oracledb from '@shared/lib/knex-oracledb'
 import Client_StarRocks from '@shared/lib/knex-starrocks'
-import { SnowflakeDialect } from '@beekeeperstudio/knex-snowflake-dialect'
-import { safelyIdentify } from '@/lib/db/sql_tools'
 
 interface GeneratorConnection {
   dbConfig: any
@@ -36,7 +27,7 @@ export class SqlGenerator {
 
   public set dialect(v : Dialect) {
     this._dialect = v;
-    this.isNativeKnex = !['cassandra', 'bigquery', 'firebird', 'clickhouse', 'duckdb', 'snowflake'].includes(v)
+    this.isNativeKnex = v !== 'bigquery'
     this.createKnexLib()
   }
 
@@ -57,15 +48,13 @@ export class SqlGenerator {
       k = this.knex.schema.withSchema(schema.schema ? schema.schema : this._connection.dbName)
     }
 
-    let sql = k.createTable(schema.name, (table) => {
+    const sql = k.createTable(schema.name, (table) => {
 
       const primaries = schema.columns.filter(c => this.getPrimaries(c))
       if (primaries.length > 0) {
         table.primary(primaries.map((c) => c.columnName))
       }
       schema.columns.forEach((column: SchemaItem) => {
-        // TODO: autoincrement makes cassandra just roll over and die Need to remove it from the default values.
-        // Other than that, was creating tables pretty ok I think
         let col: Knex.ColumnBuilder;
         const isAutoIncrement = column.dataType.match(/autoincrement/i);
         if (isAutoIncrement && ['postgresql', 'greengage'].includes(this.dialect)) {
@@ -85,13 +74,6 @@ export class SqlGenerator {
       })
     }).toQuery()
 
-    // HACK: firebird knex includes the database path in the query which breaks
-    // the sql syntax
-    if (this.dialect === 'firebird') {
-      const { queries } = safelyIdentify(sql, { dialect: "generic" })
-      sql = queries.reduce((prev, curr) => prev + curr.text.replace(`${this.connection.dbName}.`, ''), '')
-    }
-
     return sql
   }
 
@@ -100,9 +82,8 @@ export class SqlGenerator {
 
   private getPrimaries(c): boolean {
     // Prevent making primary key and autoincrement from one another for
-    // BigQuery and Cassandra. There's no auto increment functionality for a
-    // PK in those DBs.
-    if (this.dialect === 'bigquery' || this.dialect === 'cassandra') {
+    // BigQuery, which has no auto increment functionality for a PK.
+    if (this.dialect === 'bigquery') {
       return c.primaryKey && c.dataType !== 'autoincrement'
     }
 
@@ -113,43 +94,10 @@ export class SqlGenerator {
     const { dbConfig, dbName } = this.connection
     if (!this.dialect || !this.connection) return
 
-    if (this.dialect === 'oracle') {
-        this.knex = knexlib({ client: Client_Oracledb })
-    } else if (this.dialect === 'starrocks') {
+    if (this.dialect === 'starrocks') {
         this.knex = knexlib({ client: Client_StarRocks })
     } else if (this.isNativeKnex) {
         this.knex = knexlib({ client: this.knexDialect })
-    } else if (this.dialect === 'duckdb') {
-      this.knex = knexlib({
-        client: Client_DuckDB as any,
-      })
-    } else if (this.dialect === 'cassandra') {
-      this.knex  = knexlib({
-        client: CassandraKnex,
-        connection: {
-          // @ts-ignore
-          contactPoints: [dbConfig.host],
-          localDataCenter: dbConfig?.cassandraOptions?.localDataCenter ? [dbConfig?.cassandraOptions?.localDataCenter] : [],
-          protocolOptions: {
-            port: dbConfig.port
-          },
-          keyspace: dbName
-        }
-      })
-    } else if (this.dialect === 'firebird') {
-        this.knex = knexlib({
-          client: Client_Firebird,
-          connection: {
-            host: dbConfig.host,
-            port: dbConfig.port,
-            database: dbName,
-            user: dbConfig.user,
-            password: dbConfig.password,
-            // eslint-disable-next-line
-            // @ts-ignore
-            blobAsText: true,
-          },
-        })
     } else if (this.dialect === 'bigquery') {
       const apiEndpoint = dbConfig.host !== "" && dbConfig.port !== "" ? `http://${dbConfig.host}:${dbConfig.port}` : undefined;
       this.knex = knexlib({
@@ -162,10 +110,6 @@ export class SqlGenerator {
           apiEndpoint
         } as any
       })
-    } else if (this.dialect === 'clickhouse') {
-      this.knex = knexlib({ client: ClickhouseKnexClient });
-    } else if (this.dialect === 'snowflake') {
-      this.knex = knexlib({ client: SnowflakeDialect });
     }
   }
 

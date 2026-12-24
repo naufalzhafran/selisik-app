@@ -39,8 +39,7 @@ export default defineConfig({
       'cpu-features',
       'ssh2',
       'kerberos',
-      'better-sqlite3',
-      'oracledb'
+      'better-sqlite3'
     ]
 },
   resolve: {

@@ -110,23 +110,15 @@ export default class NativeMenuActionHandlers implements IMenuActionHandler {
       applicationVersion: app.getVersion(),
       copyright: "Selisik contributors. Based on Beekeeper Studio, Copyright (C) Beekeeper Studio, Inc. GPLv3.",
       authors: ["Selisik contributors", "Beekeeper Studio authors: Matthew Rathbone, Gregory Garden, and all the wonderful Github contributors"],
-      website: "https://github.com/naufalzhafran/selisik",
+      website: "https://github.com/naufalzhafran/selisik-app",
       credits: "Open-source database client, made in Indonesia.",
       iconPath: getIcon()
     })
     app.showAboutPanel()
   }
 
-  opendocs(): void {
-    safeOpenExternal("https://docs.beekeeperstudio.io/")
-  }
-
   contactSupport(): void {
-    safeOpenExternal("https://docs.beekeeperstudio.io/support/contact-support/")
-  }
-
-  openGettingStarted(): void {
-    safeOpenExternal("https://docs.beekeeperstudio.io/getting-started-guide/")
+    safeOpenExternal("https://github.com/naufalzhafran/selisik-app/issues")
   }
 
   showUserConfig(): void {

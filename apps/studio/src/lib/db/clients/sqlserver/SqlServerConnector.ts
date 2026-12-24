@@ -14,9 +14,6 @@ import { bindDriver } from "../sqlserverDriver";
 
 const log = logRaw.scope("SqlServerConnector");
 
-// Setup guide for SQL Server integrated / Kerberos authentication prerequisites.
-const WIN_AUTH_DOCS_URL = 'https://docs.beekeeperstudio.io/user_guide/connecting/sql-server/'
-
 // Username/password and Entra connections use tedious. Bound so a later integrated-auth
 // attempt (which loads mssql/msnodesqlv8) can't swap its Request class -- see sqlserverDriver.ts.
 const TediousConnectionPool = bindDriver(sql)
@@ -327,8 +324,7 @@ export class SqlServerConnector extends DatabaseConnector<
       throw new Error(
         (process.platform === 'win32'
           ? 'Integrated authentication is unavailable: the msnodesqlv8 native module could not be loaded. Try reinstalling Selisik.'
-          : 'Integrated authentication is unavailable: the msnodesqlv8 native module could not be loaded. Install unixODBC and the Microsoft ODBC Driver 18 for SQL Server, then reinstall Selisik.') +
-        ` See ${WIN_AUTH_DOCS_URL} for setup.`
+          : 'Integrated authentication is unavailable: the msnodesqlv8 native module could not be loaded. Install unixODBC and the Microsoft ODBC Driver 18 for SQL Server, then reinstall Selisik.')
       )
     }
 
@@ -361,8 +357,7 @@ export class SqlServerConnector extends DatabaseConnector<
     const driverMissingError = () => new Error(
       (process.platform === 'win32'
         ? 'Integrated authentication requires an ODBC Driver for SQL Server. Install "ODBC Driver 18 for SQL Server" (or 17) from Microsoft.'
-        : 'Integrated authentication requires unixODBC and the Microsoft "ODBC Driver 18 for SQL Server" installed on this machine.') +
-      ` See ${WIN_AUTH_DOCS_URL} for setup.`
+        : 'Integrated authentication requires unixODBC and the Microsoft "ODBC Driver 18 for SQL Server" installed on this machine.')
     )
 
     for (let i = 0; i < candidates.length; i++) {
@@ -425,7 +420,7 @@ export class SqlServerConnector extends DatabaseConnector<
       server: host,
       database: database.database,
       requestTimeout: Infinity,
-      appName: 'beekeeperstudio',
+      appName: 'selisik',
       pool: {
         max: BksConfig.db.sqlserver.maxConnections
       }

@@ -3,17 +3,11 @@
     <div class="alert alert-info">
       <i class="material-icons-outlined">info</i>
       <div v-if="showCli">
-        You are signing in using the <b>'Azure CLI'</b> Selisik will attempt to use the AZ tool in path specified.
-        <a href="https://docs.beekeeperstudio.io/user_guide/connecting/azure-entraid/#azure-cli-authentication">Learn more</a>
+        Signs in with the <b>Azure CLI</b>, using the <code>az</code> tool at the path below.
       </div>
       <div v-else>
-        You are using azure authentication, depending on the authentication
-        method you might need to configure some existing items first. Please
-        refer to our
-        <a
-          href="https://docs.beekeeperstudio.io/user_guide/connecting/azure-entraid"
-        >Beekeeper Docs</a>
-        for more information
+        Depending on the authentication method, Azure authentication may need
+        some setup in Azure first.
       </div>
     </div>
     <div class="form-group col">
@@ -21,7 +15,6 @@
         v-show="showCli"
         tool-name="az"
         label="Azure CLI Path"
-        docs-href="https://docs.beekeeperstudio.io/user_guide/connecting/azure-entraid"
         :value="config.azureAuthOptions.cliPath"
         @input="val => $set(config.azureAuthOptions, 'cliPath', val)"
       />

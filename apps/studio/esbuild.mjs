@@ -14,13 +14,14 @@ const ensureInstalled = [
 
 const isWatching = process.argv[2] === 'watch';
 
+// oracledb isn't installed: knex requires it only for Oracle connections, which
+// Selisik doesn't have, but esbuild would still try to resolve it.
 const externals = ['better-sqlite3', 'sqlite3',
         'sequelize', 'reflect-metadata',
-        'cassandra-driver', 'mysql2', 'ssh2', 'mysql',
-        'oracledb', '@electron/remote', "@google-cloud/bigquery",
-        'pg-query-stream', 'electron', '@duckdb/node-api',
-        '@mongosh/browser-runtime-electron', '@mongosh/service-provider-node-driver',
-        'mongodb-client-encryption', 'sqlanywhere', 'ws', 'kerberos', 'msnodesqlv8',
+        'mysql2', 'ssh2', 'mysql', 'oracledb',
+        '@electron/remote', "@google-cloud/bigquery",
+        'pg-query-stream', 'electron',
+        'ws', 'kerberos', 'msnodesqlv8',
         ...ensureInstalled,
       ]
 

@@ -110,6 +110,7 @@ import ImportButton from './ImportButton.vue'
 import DatabaseIcon from '@/components/common/DatabaseIcon.vue'
 
 const MAX_RECENT = 8
+const MAX_SAVED = 8
 
 export default Vue.extend({
   components: { ImportButton, DatabaseIcon },
@@ -149,6 +150,11 @@ export default Vue.extend({
         .map((used) => this.toCard(used, this.savedFor(used), used.updatedAt))
       if (recent.length) {
         result.push({ id: 'recent', title: 'Recent', cards: recent })
+      }
+      // Nothing pinned or used yet, e.g. on first launch: show what is saved
+      if (!result.length && this.connectionConfigs?.length) {
+        const saved = this.connectionConfigs.slice(0, MAX_SAVED).map((c) => this.toCard(c, null))
+        result.push({ id: 'saved', title: 'Saved', cards: saved })
       }
       return result
     },

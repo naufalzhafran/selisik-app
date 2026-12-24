@@ -40,8 +40,8 @@ Greengage, SQLite, SQL Server, Google BigQuery, Redis and Amazon Bedrock.
 We use [mise](https://mise.jdx.dev/) to manage tool versions.
 
 ```bash
-git clone https://github.com/naufalzhafran/selisik.git
-cd selisik/
+git clone https://github.com/naufalzhafran/selisik-app.git
+cd selisik-app/
 
 mise install   # installs the right Node and pnpm versions
 pnpm install   # installs dependencies

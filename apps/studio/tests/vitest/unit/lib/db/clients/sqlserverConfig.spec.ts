@@ -273,9 +273,8 @@ describe('sqlServerConnectHint', () => {
 
     expect(expected).not.toMatch(/browser|1434/i)
     expect(expected).toContain('Default Database')
-    // Must not pick up the frontend's SQL Browser docs link either.
-    const help = FriendlyErrorHelper.getHelpText('sqlserver', new Error(`Login failed for user 'sa'. ${expected}`))
-    expect(help?.link ?? '').not.toContain('sql-server-browser')
+    // The frontend must not add advice of its own either.
+    expect(FriendlyErrorHelper.getHelpText('sqlserver', new Error(`Login failed for user 'sa'. ${expected}`))).toBeNull()
   })
 
   it('names the Default Database field when the server cannot open the requested database', () => {
@@ -332,20 +331,16 @@ describe('sqlServerConnectHint', () => {
     expect(sqlServerConnectHint(odbc, { server: 'db1', options: { instanceName: 'SQL2019' } })).toBe(expected)
   })
 
-  it('leaves the frontend helper adding a docs link and no second copy of the advice', () => {
+  it('leaves the frontend helper adding no second copy of the advice', () => {
     // Only one layer states the remedy. These failures are classified here because the
     // frontend only ever sees a flat message (UtilityConnection rebuilds errors as
     // `new Error(message)`), so help text there would render right after this one in
-    // ErrorAlert. The helper still contributes the link, keyed on the wording below.
+    // ErrorAlert.
     const cert = new Error(`Failed to connect to localhost:1433 - self signed certificate. ${sqlServerConnectHints.selfSignedCertificate}`)
-    const certHelp = FriendlyErrorHelper.getHelpText('sqlserver', cert)
-    expect(certHelp?.help).toBeUndefined()
-    expect(certHelp?.link).toContain('#certificates')
+    expect(FriendlyErrorHelper.getHelpText('sqlserver', cert)).toBeNull()
 
     const browser = new Error(`Failed to connect to localhost\\SQL2019 in 15000ms. ${sqlServerConnectHints.browserUnreachable('localhost', 'SQL2019')}`)
-    const browserHelp = FriendlyErrorHelper.getHelpText('sqlserver', browser)
-    expect(browserHelp?.help).toBeUndefined()
-    expect(browserHelp?.link).toContain('#named-instances-and-the-sql-server-browser')
+    expect(FriendlyErrorHelper.getHelpText('sqlserver', browser)).toBeNull()
   })
 
   it('stays quiet when neither failure mode applies', () => {

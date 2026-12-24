@@ -348,7 +348,6 @@ import Shell from './TabShell.vue'
 
 import { safeSqlFormat as safeFormat } from '@/common/utils';
 import { TabTypeConfig, TransportOpenTab, TransportPluginTab, setFilters, matches, duplicate } from '@/common/transport/TransportOpenTab'
-import { wait } from '@/shared/lib/wait'
 import rawLog from '@bksLogger'
 
 const log = rawLog.scope('CoreTabs.vue')
@@ -421,7 +420,6 @@ export default Vue.extend({
         if (!this.tabItems?.length) {
           await this.createQuery()
         }
-        wait(800).then(() => this.$tour.start("connectedScreen"));
       }
     }
   },

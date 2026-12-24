@@ -66,9 +66,8 @@
           <div class="alert alert-info">
             <i class="material-icons">info</i>
             <div class="alert-body">
-              Your new PIN will be encrypted and stored securely on your device.&nbsp;<external-link href="https://docs.beekeeperstudio.io/user_guide/configuration#forgot-pin">
-                Forgot your current PIN?
-              </external-link>
+              Your new PIN will be encrypted and stored securely on your device.
+              If the current PIN is lost, quit Selisik and delete its data folder. This also deletes saved connections and queries.
             </div>
           </div>
         </div>
@@ -98,10 +97,9 @@
 import Vue from "vue";
 import { AppEvent } from "@/common/AppEvent";
 import ErrorAlert from "@/components/common/ErrorAlert.vue";
-import ExternalLink from "@/components/common/ExternalLink.vue";
 
 export default Vue.extend({
-  components: { ErrorAlert, ExternalLink },
+  components: { ErrorAlert },
   data() {
     return {
       modalName: "update-pin-modal",

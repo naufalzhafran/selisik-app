@@ -658,7 +658,9 @@ export default Vue.extend({
 
   watch: {
     filters() {
-      this.tabulator?.setData()
+      // Before it is initialized, Tabulator can't load data. Its first load
+      // reads the current filters anyway.
+      if (this.tabulator?.initialized) this.tabulator.setData()
     },
     allColumnsSelected() {
       this.resetPendingChanges()

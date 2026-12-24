@@ -875,8 +875,7 @@ export class MysqlClient extends BasicDatabaseClient<ResultType, mysql.PoolConne
               _.trim(queryText).toUpperCase().startsWith("DELIMITER")
             ) {
               const nuError = new ClientError(
-                `DELIMITER is only supported in the command line client, ${err.message}`,
-                "https://docs.beekeeperstudio.io/support/troubleshooting/#mysql"
+                `DELIMITER is only supported in the command line client, ${err.message}`
               );
               throw nuError;
             } else {

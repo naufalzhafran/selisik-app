@@ -61,7 +61,7 @@
       >
         <i class="material-icons">error_outline</i>
         <div>
-          No CLI found. See the Selisik docs for setup help. <a :href="docsHref">Read more</a>.
+          No CLI found. Install it, or choose its path below.
         </div>
       </div>
       <file-picker
@@ -109,7 +109,6 @@ export default {
     // Binary name passed to `which`/`where`, e.g. "az" or "aws".
     toolName: { type: String, required: true },
     label: { type: String, required: true },
-    docsHref: { type: String, required: true },
     helpTooltip: { type: String, default: null },
     // Auto-run discovery when the component mounts. Discovery still backs off
     // when there's already a value, so it never clobbers a manual setting.

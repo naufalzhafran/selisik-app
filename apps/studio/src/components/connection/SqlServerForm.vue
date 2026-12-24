@@ -21,7 +21,6 @@
         Integrated authentication uses the current OS login &mdash; no username or
         password. On Linux and macOS it also requires unixODBC, the Microsoft ODBC
         Driver 18 for SQL Server, and a valid Kerberos ticket (kinit).
-        <a href="https://docs.beekeeperstudio.io/user_guide/connecting/sql-server/">Setup guide</a>
       </div>
     </div>
     <common-server-inputs

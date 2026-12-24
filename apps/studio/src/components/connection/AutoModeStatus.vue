@@ -79,12 +79,6 @@
           </ol>
         </div>
         <div class="vue-dialog-buttons">
-          <a
-            class="btn btn-flat"
-            href="https://docs.beekeeperstudio.io/user_guide/connecting/connecting/#automatic-authentication-default"
-          >
-            Learn more
-          </a>
           <button
             class="btn btn-primary"
             type="button"
@@ -114,9 +108,6 @@ export default {
   },
   computed: {
     ...mapGetters('settings', ['privacyMode']),
-    docsUrl() {
-      return 'https://docs.beekeeperstudio.io/user_guide/connecting/connecting/#automatic-authentication-default'
-    },
     agentAvailable() {
       // On Windows ssh2 falls back to PuTTY's pageant when SSH_AUTH_SOCK
       // is not set, so the agent is effectively always available there.

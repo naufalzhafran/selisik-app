@@ -213,7 +213,7 @@ describe("ImportExportDatabase.vue with a dialect that can't export tables", () 
 
     expect(wrapper.vm.isSupported).toBe(false);
     expect(wrapper.text()).toContain(
-      "Beekeeper does not currently support Data Export for Redis"
+      "Data export is not supported for Redis"
     );
     expect(wrapper.find(".import-export__wrapper").exists()).toBe(false);
   });

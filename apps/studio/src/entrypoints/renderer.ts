@@ -33,7 +33,6 @@ import ConfigPlugin from '@/plugins/ConfigPlugin'
 import BeekeeperPlugin from '@/plugins/BeekeeperPlugin'
 import SettingsPlugin from '@/plugins/SettingsPlugin'
 import NotyPlugin from '@/plugins/NotyPlugin'
-import ProductTourPlugin from '@/plugins/ProductTourPlugin'
 import { VueElectronPlugin } from '@/lib/NativeWrapper'
 import AppEventHandler from '@/lib/events/AppEventHandler'
 import { AppEventMixin } from '@/common/AppEvent'
@@ -130,7 +129,6 @@ function registerVuePlugins() {
     closeWith: ['button', 'click'],
   })
   Vue.use(VueKeyboardTrapDirectivePlugin)
-  Vue.use(ProductTourPlugin)
 }
 
 /** Receive this window's MessagePort into the utility process from the preload script. */

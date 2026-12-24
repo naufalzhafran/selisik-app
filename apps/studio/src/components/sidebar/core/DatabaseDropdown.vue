@@ -50,9 +50,9 @@
             Oracle has a lot of <a
               class="external-link"
               href="https://docs.oracle.com/cd/B19306_01/server.102/b14231/create.htm#i1008760"
-            >configuration requirements to create a new database</a> which makes it difficult for Beekeeper to do automatically.
+            >configuration requirements to create a new database</a> which makes it difficult to do automatically.
           </p>
-          <p>Beekeeper can generate you some boilerplate code to get you started if you like.</p>
+          <p>Boilerplate code can be generated as a starting point.</p>
           <div class="vue-dialog-buttons">
             <button
               class="btn btn-flat"

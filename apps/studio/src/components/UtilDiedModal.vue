@@ -9,7 +9,7 @@
           Utility Process Crashed
         </div>
         <div>
-          Looks like the utility process has crashed! We've automatically restarted it, but you may need to reconnect to your database if you were previously connected. If this persists, please report it on our <a class="text-primary" href="https://github.com/beekeeper-studio/beekeeper-studio/issues/new/choose">issue tracker</a>.
+          The utility process crashed and was restarted automatically. Any open database connection needs to be reconnected. If this keeps happening, report it on the <a class="text-primary" href="https://github.com/naufalzhafran/selisik-app/issues/new/choose">issue tracker</a>.
         </div>
       </div>
       <div class="vue-dialog-buttons">

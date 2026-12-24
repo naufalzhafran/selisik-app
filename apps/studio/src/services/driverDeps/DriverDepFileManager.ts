@@ -6,7 +6,7 @@ import {
   DownloaderConfig,
   DownloaderReport,
 } from "nodejs-file-downloader";
-import extract from "extract-zip";
+import { extractZip } from "@/services/extension/extractZip";
 import { tmpdir } from "os";
 import {
   DriverDepArtifact,
@@ -124,7 +124,7 @@ export default class DriverDepFileManager {
       log.debug(`Extracting driver dep archive...`);
       callbacks?.onProgress?.({ phase: "extracting" });
 
-      await extract(archivePath, { dir: tmpDirectory });
+      await extractZip(archivePath, tmpDirectory);
 
       // Determine the usable directory inside the extracted contents
       const usableDir = this.resolveExtractedDir(

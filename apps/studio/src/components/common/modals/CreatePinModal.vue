@@ -72,10 +72,7 @@
             <div class="alert-body">
               <span>
                 Make sure to remember your PIN - if you lose it, it CANNOT be recovered.
-                Learn about
-                <external-link href="https://docs.beekeeperstudio.io/user_guide/configuration#forgot-pin">
-                  PIN recovery.
-                </external-link>
+                To reset it, quit Selisik and delete its data folder. This also deletes saved connections and queries.
               </span>
             </div>
           </div>
@@ -98,10 +95,9 @@
 <script lang="ts">
 import Vue from "vue";
 import ErrorAlert from "@/components/common/ErrorAlert.vue";
-import ExternalLink from "@/components/common/ExternalLink.vue";
 
 export default Vue.extend({
-  components: { ErrorAlert, ExternalLink },
+  components: { ErrorAlert },
   data() {
     return {
       modalName: "create-pin-modal",

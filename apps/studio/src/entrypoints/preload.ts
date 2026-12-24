@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, shell, webUtils } from 'electron'
 import path from 'path'
 import { execSync } from 'child_process'
-import username from 'username'
+import { osUsername } from '@/lib/osUsername'
 import { AppEvent } from '@/common/AppEvent'
 import type { SaveFileOptions } from '@/backend/lib/FileHelpers'
 
@@ -193,7 +193,7 @@ export const api = {
 
   // System
   async fetchUsername(): Promise<string> {
-    return await username()
+    return osUsername()
   },
   hasSshKeysPlug() {
     return execSync('snapctl is-connected ssh-keys')

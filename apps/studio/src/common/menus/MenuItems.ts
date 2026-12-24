@@ -146,20 +146,10 @@ export function menuItems(actionHandler: IMenuActionHandler, settings: IGroupedU
       label: "Restart Selisik",
       click: actionHandler.restart
     },
-    opendocs : {
-      id: 'opendocs',
-      label: 'Documentation',
-      click: actionHandler.opendocs
-    },
     support: {
       id: 'contactSupport',
       label: 'Contact Support',
       click: actionHandler.contactSupport
-    },
-    gettingStartedGuide: {
-      id: 'gettingStartedGuide',
-      label: 'Getting Started Guide',
-      click: actionHandler.openGettingStarted
     },
     showUserConfig: {
       id: 'showUserConfig',
@@ -180,7 +170,7 @@ export function menuItems(actionHandler: IMenuActionHandler, settings: IGroupedU
     },
     addBeekeeper: {
       id: 'add-beekeeper',
-      label: "Add Beekeeper's Database",
+      label: "Add Selisik's Database",
       click: actionHandler.addBeekeeper
     },
     newTab: {

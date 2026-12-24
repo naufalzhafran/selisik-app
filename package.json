@@ -1,7 +1,7 @@
 {
   "name": "bks-root",
   "version": "1.0.0",
-  "repository": "git@github.com:naufalzhafran/selisik.git",
+  "repository": "git@github.com:naufalzhafran/selisik-app.git",
   "author": "Selisik contributors (based on Beekeeper Studio by Beekeeper Studio, Inc.)",
   "license": "GPL-3.0-or-later",
   "private": true,

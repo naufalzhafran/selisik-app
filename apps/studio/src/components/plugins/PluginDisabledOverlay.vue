@@ -15,7 +15,6 @@
         <div v-else>
           The plugin system has been disabled by your system administrator. Contact them to enable plugin use.
         </div>
-        <a href="https://docs.beekeeperstudio.io/user_guide/plugins/" class="">Learn more</a>
       </div>
     </div>
   </div>

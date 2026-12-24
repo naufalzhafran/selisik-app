@@ -41,7 +41,7 @@
             </i>
           </div>
 
-          <small style="margin-top: 8px; display: block;"><external-link href="https://docs.beekeeperstudio.io/user_guide/configuration#forgot-pin" style="text-decoration: underline;">Forgot your PIN?</external-link></small>
+          <small style="margin-top: 8px; display: block;">Forgot your PIN? To reset it, quit Selisik and delete its data folder, <code>{{ $config.userDirectory }}</code>. This also deletes saved connections and queries.</small>
         </div>
         <div class="vue-dialog-buttons">
           <button
@@ -68,10 +68,9 @@
 <script lang="ts">
 import Vue from "vue";
 import ErrorAlert from "@/components/common/ErrorAlert.vue";
-import ExternalLink from "@/components/common/ExternalLink.vue";
 
 export default Vue.extend({
-  components: { ErrorAlert, ExternalLink },
+  components: { ErrorAlert },
   data() {
     return {
       modalName: "input-pin-modal",

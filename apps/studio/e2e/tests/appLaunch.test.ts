@@ -55,7 +55,8 @@ test.describe("App Launch", () => {
 // scheme and check the page is a secure context.
 test.describe("Privileged schemes", () => {
 
-    const pluginId = 'bks-smoke-secure-context';
+    // Per process: parallel workers each create and delete their own folder.
+    const pluginId = `bks-smoke-secure-context-${process.pid}`;
     // TEST_MODE puts the user directory at ./tmp, relative to the app's cwd.
     const pluginDir = path.resolve('tmp', 'plugins', pluginId);
 

@@ -104,7 +104,7 @@
       >
         <i class="material-icons">error_outline</i>
         <div class="alert-body expand">
-          <span>This plugin was not loaded because it requires Selisik {{ extension.minAppVersion }}+. Please upgrade the app or <a href="https://docs.beekeeperstudio.io/user_guide/plugins/#installing-a-specific-plugin-version">install a compatible plugin version</a>.</span>
+          <span>This plugin was not loaded because it requires Selisik {{ extension.minAppVersion }}+. Please upgrade the app or install an older plugin version from the plugin's GitHub releases.</span>
         </div>
       </div>
       <div class="alert alert-danger" v-if="extension.error">
@@ -112,7 +112,7 @@
         <div class="alert-body expand" style="white-space: pre-wrap;">
           <span v-if="extension.error.toString?.().includes('not compatible')">
             {{ extension.error }}
-            Or <a href="https://docs.beekeeperstudio.io/user_guide/plugins/#installing-a-specific-plugin-version">install</a> a compatible plugin version.
+            Or install an older plugin version from the plugin's GitHub releases.
           </span>
           <span v-else>{{ extension.error }}</span>
         </div>
