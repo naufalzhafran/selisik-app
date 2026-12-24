@@ -27,8 +27,8 @@ export function bypassCloseListeners(): void {
 // a prevented close cancels app.quit(), the guard resumes it once the listeners allow the close
 app.on('before-quit', () => { closeState.quitRequested = true })
 
-// Playwright's app.quit() would hang on a prevented close in every e2e spec
-const closeListenersEnabled = !platformInfo.testMode || !!process.env.BKS_TEST_WINDOW_CLOSE_LISTENERS
+// Test runs quit the app without anyone there to answer a close prompt
+const closeListenersEnabled = !platformInfo.testMode
 
 export async function setConfirmWindowClose(settings: IGroupedUserSettings, enabled: boolean): Promise<void> {
   const setting = settings.dontConfirmWindowClose

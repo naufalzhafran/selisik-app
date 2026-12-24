@@ -18,7 +18,7 @@ Selisik is a cross-platform SQL editor and database manager built with Electron,
 - **Frontend**: Vue.js 2.7, TypeScript, Vuex for state management
 - **Desktop**: Electron 44.9.1
 - **Build**: ESBuild (main process), Vite (renderer process)
-- **Testing**: Vitest for unit and integration tests (specs live in `apps/studio/tests/vitest/`); Playwright for e2e.
+- **Testing**: Vitest for unit and integration tests (specs live in `apps/studio/tests/vitest/`).
 - **Styling**: SCSS with multiple themes
 
 ### Key Entry Points
@@ -57,7 +57,6 @@ pnpm lib:dev              # Start UI kit in development/watch mode
 pnpm test:unit            # Unit tests (Vitest, tests/vitest/unit) + ui-kit tests
 pnpm test:integration:setup # One-time: download the Oracle instant client (needed for oracle specs and full runs)
 pnpm test:integration     # Integration tests
-pnpm test:e2e             # End-to-end tests with Playwright
 pnpm test:ci              # Non-DB integration tests (alias for vitest:ci)
 pnpm test:codemirror      # CodeMirror-specific tests
 pnpm vitest:integration   # Vitest integration tests (tests/vitest/integration)
@@ -87,7 +86,6 @@ pnpm run electron:build --linux AppImage  # Create Linux AppImage for testing
 # Testing
 pnpm test:unit            # Unit tests
 pnpm test:integration     # Integration tests
-pnpm test:e2e             # E2E tests
 pnpm lint                 # ESLint
 ```
 
@@ -141,15 +139,14 @@ assets/            # Styles, fonts, images
 ## Running Tests
 
 Always run tests from the appropriate directory:
-- From root: `pnpm test:unit`, `pnpm test:integration`, `pnpm test:e2e`
-- From apps/studio: `pnpm test:unit`, `pnpm test:integration`, `pnpm test:e2e`
+- From root: `pnpm test:unit`, `pnpm test:integration`
+- From apps/studio: `pnpm test:unit`, `pnpm test:integration`
 
 Studio's tests resolve `@beekeeperstudio/ui-kit/vue/*` imports from ui-kit's built output, so run `pnpm lib:build` first if ui-kit hasn't been built.
 
 Test files are organized in `apps/studio/tests/`:
 - `vitest/unit/` - Unit tests
 - `vitest/integration/` - Integration tests
-- `e2e/` - End-to-end tests with Playwright
 
 ## Development Workflow
 
@@ -158,28 +155,16 @@ Test files are organized in `apps/studio/tests/`:
 3. **Run tests**: `pnpm test:unit` before committing
 4. **Build**: `pnpm bks:build` for production build
 
-## Running the App to Check a Change (Agents)
+## Checking a Change (Agents)
 
-Check a UI change in the real app, not only in unit tests:
+There are no end-to-end tests. Check a change with lint, `pnpm test:unit`,
+`pnpm vitest:ci` and `pnpm build`; none of these open a window. Don't launch the
+app on the user's machine without asking first, because its windows interrupt
+their work. When a change was not checked in the running app, say so.
 
-- **Build and launch headless**: `pnpm build` in `apps/studio`, then launch
-  `dist/main.js` with Playwright's `_electron` (as `e2e/helpers/launchElectron.ts`
-  does), with `TEST_MODE=1`, under `xvfb-run -a` when there is no display.
-  Run the script from `apps/studio` so it resolves `playwright`.
-- **A database without Docker**: SQLite. Click `new-connection`, then
-  `connection-type-sqlite`, then `connection-type-picker-next` (test ids), fill
-  `#Database` with a file path and click Connect.
-- **Clipboard**: read it in the main process,
-  `app.evaluate(({ clipboard }) => clipboard.readText())`.
-- **Downloads** ("Download as ..."): in the main process, add a `will-download`
-  listener on `session.defaultSession` that calls `item.setSavePath(...)`.
-- **Export modal**: its Output Directory opens a native dialog. Set
-  `localStorage['export/directory']` to the folder you want before opening the
-  modal, and it starts there.
-- **Install in a Claude Code cloud session**: some dependencies are GitHub
-  tarballs from other `beekeeper-studio/*` repos (xel, noty, ini,
-  cassandra-knex, node-sqlanywhere, vue-web-component-wrapper). The proxy
-  refuses them (403) until those repos are attached to the session, read-only.
+In a Claude Code cloud session, some dependencies are GitHub tarballs from other
+`beekeeper-studio/*` repos (such as xel, noty and ini). The proxy refuses them
+(403) until those repos are attached to the session, read-only.
 
 ## UI Copy Style
 
