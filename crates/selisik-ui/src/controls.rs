@@ -1,4 +1,4 @@
-//! Controls that look like the Electron app's: buttons, fields, badges, alerts.
+//! Shared controls: buttons, fields, badges, alerts.
 //!
 //! Sizes are written in the pixels of the design. [`z`] makes them follow the
 //! zoom level, because the window's `rem` grows with it.
@@ -100,7 +100,7 @@ fn button_frame(
     let theme = theme(cx);
     let red = &theme.palette.red;
     let (fg, bg, hover) = match kind {
-        ButtonKind::Plain => (theme.btn_fg, theme.btn_bg, theme.btn_bg_hover),
+        ButtonKind::Plain => (theme.btn_fg, theme.btn_bg, theme.palette.gray.alpha(4)),
         ButtonKind::Flat => (
             theme.btn_flat_fg,
             theme.btn_flat_bg,
@@ -121,13 +121,13 @@ fn button_frame(
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(r(0.3))
-        .h(z(26.))
-        .min_w(z(88.))
+        .gap(r(0.4))
+        .h(z(28.))
+        .min_w(z(76.))
         .px(r(1.))
-        .rounded(z(8.))
-        .text_size(z(12.))
-        .font_weight(FontWeight::BOLD)
+        .rounded(z(6.))
+        .text_size(z(13.))
+        .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .cursor_pointer()
         .text_color(Hsla::from(fg))
@@ -147,7 +147,7 @@ pub fn small(button: Stateful<Div>) -> Stateful<Div> {
 
 /// Makes a button fit the toolbar of a tab.
 pub fn tool(button: Stateful<Div>) -> Stateful<Div> {
-    button.min_w(px(0.)).px(r(0.6)).text_size(r(0.78))
+    button.min_w(px(0.)).px(r(0.7)).text_size(r(0.9))
 }
 
 /// A button that is only an icon. Its name shows as a tooltip.
@@ -175,19 +175,48 @@ pub fn hint_button(
         .child(icon(glyph).text_size(z(size)))
 }
 
-/// A round button of a toolbar that is only an icon.
-pub fn round_button(
+/// A button of a toolbar that is only an icon. Its background shows on hover.
+pub fn toolbar_button(
     id: impl Into<ElementId>,
     glyph: Div,
     name: &'static str,
     hint: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
-    toolbar_frame(id, name, ButtonKind::Flat, cx)
-        .size(z(26.))
-        .rounded_full()
+    toolbar_frame(id, name, cx)
+        .size(z(28.))
         .tooltip(tooltip(hint))
-        .child(glyph.text_size(z(17.)))
+        .child(glyph.text_size(z(18.)))
+}
+
+/// A button of a toolbar with an icon and a label, without a background.
+pub fn toolbar_text_button(
+    id: impl Into<ElementId>,
+    glyph: Div,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let label = label.into();
+    let theme = theme(cx);
+    tool(button_frame(id, &label, ButtonKind::Plain, cx))
+        .text_color(Hsla::from(theme.palette.gray.solid(12)))
+        .child(
+            // The icon keeps a color of its own.
+            div()
+                .text_color(Hsla::from(theme.palette.gray.solid(10)))
+                .child(glyph.text_size(z(17.))),
+        )
+        .child(label)
+}
+
+/// A line between groups of buttons in a toolbar.
+pub fn toolbar_line(cx: &App) -> Div {
+    div()
+        .flex_none()
+        .w(px(1.))
+        .h(z(16.))
+        .mx(z(4.))
+        .bg(Hsla::from(theme(cx).palette.gray.solid(6)))
 }
 
 /// A toolbar button with an icon and an arrow, for a menu.
@@ -197,23 +226,17 @@ pub fn menu_button(
     name: &'static str,
     cx: &App,
 ) -> Stateful<Div> {
-    toolbar_frame(id, name, ButtonKind::Flat, cx)
-        .h(z(26.))
-        .w(z(38.4))
-        .rounded(z(8.))
+    toolbar_frame(id, name, cx)
+        .h(z(28.))
+        .w(z(40.))
         .tooltip(tooltip(name))
         .child(icon(glyph).text_size(z(17.)))
         .child(icon(icons::ARROW_DROP_DOWN).text_size(z(17.)).mx(z(-3.)))
 }
 
 /// A button without its padding, for what is not text.
-fn toolbar_frame(
-    id: impl Into<ElementId>,
-    name: &'static str,
-    kind: ButtonKind,
-    cx: &App,
-) -> Stateful<Div> {
-    button_frame(id, &name.into(), kind, cx)
+fn toolbar_frame(id: impl Into<ElementId>, name: &'static str, cx: &App) -> Stateful<Div> {
+    button_frame(id, &name.into(), ButtonKind::Plain, cx)
         .min_w(px(0.))
         .px(px(0.))
         .gap(px(0.))
@@ -247,7 +270,8 @@ fn bare_icon_frame(
     cx: &App,
 ) -> Stateful<Div> {
     let theme = theme(cx);
-    let hover = theme.btn_icon_fg_hover;
+    let hover = Hsla::from(theme.btn_icon_fg_hover);
+    let hover_bg = Hsla::from(theme.palette.gray.alpha(4));
     div()
         .id(id)
         .role(Role::Button)
@@ -256,11 +280,11 @@ fn bare_icon_frame(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(z(size + 4.))
+        .size(z(size + 6.))
         .rounded(z(4.))
         .cursor_pointer()
         .text_color(Hsla::from(theme.btn_icon_fg))
-        .hover(move |style| style.text_color(Hsla::from(hover)))
+        .hover(move |style| style.text_color(hover).bg(hover_bg))
 }
 
 pub fn tooltip(
@@ -298,9 +322,9 @@ pub fn checkbox(
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(z(18.))
-                .rounded(z(5.))
-                .border_2()
+                .size(z(16.))
+                .rounded(z(3.))
+                .border_1()
                 .border_color(Hsla::from(border))
                 .bg(Hsla::from(bg))
                 .text_color(Hsla::from(theme.checkbox_checked_fg))
@@ -346,13 +370,13 @@ pub fn field_frame(focused: bool, cx: &App) -> Div {
         .flex()
         .items_center()
         .w_full()
-        .h(z(26.))
-        .rounded(z(4.))
+        .h(z(28.))
+        .rounded(z(6.))
         .border_1()
         .border_color(Hsla::from(border))
         .bg(Hsla::from(theme.input_bg))
         .text_color(Hsla::from(theme.input_fg))
-        .text_size(r(0.831))
+        .text_size(r(0.9))
 }
 
 /// A line of text the user can edit. `end` goes inside, at the right.
@@ -386,7 +410,7 @@ pub fn field_with_buttons(
         button
             .min_w(px(0.))
             .rounded_none()
-            .when(index == last, |this| this.rounded_r(z(4.)))
+            .when(index == last, |this| this.rounded_r(z(6.)))
             .when(index > 0, |this| this.border_l_1().border_color(line))
             .seen()
     });
@@ -411,7 +435,7 @@ pub fn bare_input(state: &Entity<InputState>) -> Input {
         .focus_bordered(false)
         .flex_1()
         .px(r(0.75))
-        .text_size(r(0.831))
+        .text_size(r(0.9))
 }
 
 /// A field with the name above it.
@@ -423,7 +447,7 @@ pub fn labeled(label: &'static str, field: impl IntoElement) -> Div {
         .min_w(px(0.))
         .pt(r(0.4))
         .mb(r(0.2))
-        .child(div().px(r(0.2)).mb(z(2.)).text_size(r(0.831)).child(label))
+        .child(div().px(r(0.2)).mb(z(4.)).text_size(r(0.9)).child(label))
         .child(field)
 }
 
@@ -437,6 +461,12 @@ pub fn badge(text: impl Into<SharedString>, cx: &App) -> Div {
         .bg(Hsla::from(theme.badge_flat_bg))
         .text_color(Hsla::from(theme.badge_flat_fg))
         .child(text.into())
+}
+
+/// A number on a primary button.
+pub fn primary_badge(text: impl Into<SharedString>, cx: &App) -> Div {
+    let color = Hsla::from(theme(cx).btn_primary_fg);
+    badge(text, cx).bg(color.opacity(0.25)).text_color(color)
 }
 
 pub fn kbd(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -551,7 +581,7 @@ pub fn pill(
         .gap(r(0.3))
         .h_full()
         .px(r(0.8))
-        .text_size(r(0.8))
+        .text_size(r(0.9))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .text_color(Hsla::from(fg))

@@ -4,13 +4,14 @@ use crate::connections::{Library, Renaming};
 use crate::diagram::Scope;
 use crate::exporting::Running;
 use crate::form::Form;
+use crate::home::Shelf;
 use crate::lock::{LastInput, PinTask};
 use crate::overlay::{Dialog, Item, OpenMenu, Toast};
 use crate::quick_search::Search;
 use crate::session::Session;
 use crate::state::LibraryVersion;
 use crate::*;
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use selisik_core::connection::{ConnectionKind, SavedConnection};
 use selisik_core::tab::TabKind;
@@ -30,6 +31,9 @@ pub struct Workspace {
     pub(crate) focus: FocusHandle,
     pub(crate) dialog_focus: FocusHandle,
     pub(crate) library: Library,
+    /// Which connections the first screen shows.
+    pub(crate) shelf: Shelf,
+    /// Finds a connection, or is the address of a new one.
     pub(crate) connection_filter: Entity<InputState>,
     /// Connections chosen to be deleted together.
     pub(crate) selected: Vec<i64>,
@@ -60,11 +64,23 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Find a connection, or enter a URL or file path")
+        });
         // Set before it is observed, because that would count as a change.
         cx.default_global::<LibraryVersion>();
         let subscriptions = vec![
             cx.observe(&filter, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &filter,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.connect_found(window, cx);
+                    }
+                },
+            ),
             cx.observe_global_in::<LibraryVersion>(window, |this, window, cx| {
                 this.load_library(window, cx);
                 if this.session.is_some() {
@@ -97,6 +113,7 @@ impl Workspace {
             focus,
             dialog_focus: cx.focus_handle(),
             library: Library::default(),
+            shelf: Shelf::All,
             connection_filter: filter,
             selected: vec![],
             renaming: None,
@@ -357,16 +374,16 @@ impl Workspace {
                 .child("Selisik")
                 .into_any_element(),
             Some(session) => {
-                let color = label_color(&session.connection.label_color, theme)
-                    .unwrap_or(theme.palette.green.solid(9));
+                let version = session.driver.version().to_string();
                 let title = match Self::privacy(cx) {
                     true => "Connection details hidden by Privacy Mode".into(),
-                    false => session.connection.connection_string(),
+                    false => format!("{}\n{version}", session.connection.connection_string()),
                 };
-                let version = session.driver.version().to_string();
                 let name = session.connection.title(session.database.as_deref());
-                let hover = Hsla::from(gray.alpha(5));
-                let pill = div()
+                let kind = session.connection.kind;
+                let hover = Hsla::from(gray.alpha(4));
+                let strong = Hsla::from(gray.solid(12));
+                let chooser = div()
                     .id("connection-menu")
                     .role(Role::Button)
                     .aria_label(name.clone())
@@ -374,59 +391,38 @@ impl Workspace {
                     .items_center()
                     .flex_shrink_1()
                     .min_w(px(0.))
-                    .gap(z(3.))
-                    .h(z(28.))
+                    .gap(z(8.))
+                    .h(z(30.))
                     .max_w(z(380.))
-                    .pl(z(5.))
-                    .pr(r(0.6))
-                    .rounded(z(8.))
-                    .border_1()
-                    .border_color(Hsla::from(gray.alpha(4)))
-                    .bg(Hsla::from(gray.alpha(3)))
+                    .px(z(8.))
+                    .rounded(z(6.))
                     .hover(move |style| style.bg(hover))
-                    .text_size(r(0.8))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(r(0.95))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(strong)
                     .cursor_pointer()
                     .tooltip(tooltip(title))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(z(14.))
-                            .p(z(3.))
-                            .rounded_full()
-                            .bg(Hsla::from(color.alpha(0.2)))
-                            .child(div().size_full().rounded_full().bg(Hsla::from(color))),
-                    )
+                    .child(database_icon(kind.id(), 17., cx))
                     .child(div().min_w(px(0.)).truncate().child(name))
-                    .child(
-                        div()
-                            .id("connection-type-badge")
-                            .flex_none()
-                            .ml(z(3.5))
-                            .px(r(0.35))
-                            .rounded(z(4.))
-                            .bg(Hsla::from(gray.alpha(4)))
-                            .text_size(r(0.68))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(session.connection.kind.id())
-                            .tooltip(tooltip(version)),
-                    );
+                    .child(icon(icons::EXPAND_MORE).text_size(z(16.)));
                 let items = |this: &Self, _: &mut Window, _: &mut Context<Self>| {
                     this.connection_button_menu()
                 };
-                let pill = self.with_menu("connection-menu", pill, items, cx);
+                let chooser = self.with_menu("connection-menu", chooser, items, cx);
+                let new = match kind {
+                    ConnectionKind::Redis => "New Shell",
+                    _ => "New Query",
+                };
+                let new = toolbar_text_button("new-query", icon(icons::ADD), new, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
+                    .seen();
                 let shortcuts = State::get(cx).config.shortcuts(
                     "general.openQuickSearch",
                     selisik_core::keybindings::Os::CURRENT,
                 );
                 let keys = shortcuts.first().map(|shortcut| {
-                    kbd(
-                        shortcut
-                            .labels(selisik_core::keybindings::Os::CURRENT)
-                            .concat(),
-                        cx,
-                    )
-                    .text_size(r(0.7))
+                    let labels = shortcut.labels(selisik_core::keybindings::Os::CURRENT);
+                    div().text_size(r(0.8)).child(labels.concat())
                 });
                 let search = div()
                     .id("search-button")
@@ -436,26 +432,20 @@ impl Workspace {
                     .items_center()
                     .gap(r(0.5))
                     .h(z(28.))
-                    .w(z(420.))
-                    .min_w(z(120.))
+                    .w(z(220.))
+                    .min_w(z(90.))
                     .flex_shrink_1()
                     .px(r(0.6))
-                    .rounded(z(8.))
+                    .rounded(z(6.))
                     .border_1()
-                    .border_color(Hsla::from(gray.alpha(4)))
-                    .bg(Hsla::from(gray.alpha(3)))
+                    .border_color(Hsla::from(theme.input_border))
+                    .bg(Hsla::from(theme.app_bg))
                     .hover(move |style| style.bg(hover))
-                    .text_size(r(0.8))
+                    .text_size(r(0.9))
                     .text_color(Hsla::from(gray.solid(10)))
                     .cursor_pointer()
                     .child(icon(icons::SEARCH).text_size(z(16.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .child("Search tables, views and queries"),
-                    )
+                    .child(div().flex_1().min_w(px(0.)).truncate().child("Search"))
                     .children(keys)
                     .tooltip(tooltip("Search tables, views and saved queries"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -469,39 +459,21 @@ impl Workspace {
                             .on_click(cx.listener(move |_, _, _, cx| toggle_sidebar(left, cx)))
                             .seen()
                     };
-                // The search is in the middle of the window, not of what the
-                // window buttons leave.
-                let more = match mac && !window.is_fullscreen() {
-                    true => metrics::TITLEBAR_MAC_INSET - metrics::rem(0.4),
-                    false => px(0.),
-                };
                 div()
                     .flex()
                     .flex_1()
                     .min_w(px(0.))
                     .items_center()
-                    .gap(r(0.8))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_grow(1.)
-                            .flex_basis(px(0.))
-                            .min_w(px(0.))
-                            .child(pill),
-                    )
+                    .gap(z(4.))
+                    .pr(z(6.))
+                    .child(chooser)
+                    .child(toolbar_line(cx))
+                    .child(new)
+                    .child(div().flex_1())
                     .child(search)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_grow(1.)
-                            .flex_shrink_0()
-                            .flex_basis(more)
-                            .justify_end()
-                            .gap(z(3.))
-                            .pr(r(0.6))
-                            .child(toggle(true, sidebars.0, "Toggle Primary Sidebar", cx))
-                            .child(toggle(false, sidebars.1, "Toggle Secondary Sidebar", cx)),
-                    )
+                    .child(div().w(z(4.)))
+                    .child(toggle(true, sidebars.0, "Toggle Primary Sidebar", cx))
+                    .child(toggle(false, sidebars.1, "Toggle Secondary Sidebar", cx))
                     .into_any_element()
             }
         };
@@ -547,19 +519,32 @@ impl Workspace {
                     ),
                 )
         });
+        // In the color of the connection, so that production is hard to miss.
+        let session = self.session.as_ref();
+        let color = session.and_then(|s| label_color(&s.connection.label_color, theme));
+        let mark = color.map(|color| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(z(3.))
+                .bg(Hsla::from(color))
+        });
         div()
             .id("titlebar")
+            .relative()
             .window_control_area(WindowControlArea::Drag)
             .flex()
             .flex_none()
             .items_center()
-            .h(z(40.))
+            .h(z(44.))
             .px(r(0.4))
             .when(mac && !window.is_fullscreen(), |this| {
                 this.pl(metrics::TITLEBAR_MAC_INSET)
             })
             .border_b_1()
-            .border_color(Hsla::from(gray.alpha(4)))
+            .border_color(Hsla::from(gray.alpha(5)))
             .bg(Hsla::from(bg))
             .text_color(Hsla::from(fg))
             .on_click(|event, window, _| {
@@ -570,6 +555,7 @@ impl Workspace {
             .children(app_menu)
             .child(middle)
             .children(controls)
+            .children(mark)
             .into_any_element()
     }
 
@@ -577,51 +563,30 @@ impl Workspace {
         let theme = theme(cx);
         let size = State::get(cx).settings().connections_sidebar_size as f32;
         let main = match &self.form {
-            Some(_) => self.render_form(window, cx),
+            Some(_) => div()
+                .id("connection-main")
+                .size_full()
+                .px(r(0.8))
+                .overflow_y_scroll()
+                .child(self.render_form(window, cx))
+                .seen(),
             None => self.render_home(window, cx),
         };
-        let version = format!("Selisik {}", env!("CARGO_PKG_VERSION"));
         div()
             .flex()
             .flex_1()
             .min_h(px(0.))
             .child(
                 div()
-                    .group("connections-sidebar")
                     .flex_none()
                     .w(relative(size))
                     .h_full()
                     .bg(Hsla::from(theme.sidebar_bg))
                     .text_color(Hsla::from(theme.sidebar_fg))
-                    .child(self.render_connections(window, cx)),
+                    .child(self.render_shelves(cx)),
             )
             .child(self.resizer(Side::Connections, cx))
-            .child(
-                div()
-                    .id("connection-main")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .h_full()
-                    .px(r(0.8))
-                    .overflow_y_scroll()
-                    .child(div().flex().flex_col().flex_1().flex_shrink_0().child(main))
-                    .child(
-                        div()
-                            .id("version")
-                            .flex_none()
-                            .mx_auto()
-                            .pb(r(0.5))
-                            .text_size(r(0.8))
-                            .text_color(Hsla::from(theme.palette.gray.solid(8)))
-                            .cursor_pointer()
-                            .child(version)
-                            .tooltip(tooltip("Releases"))
-                            .on_click(|_, _, cx| cx.open_url(actions::RELEASES)),
-                    )
-                    .seen(),
-            )
+            .child(div().flex_1().min_w(px(0.)).h_full().child(main))
             .into_any_element()
     }
 
@@ -704,11 +669,49 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// In the color of the connection, or of what happened to its table.
+    /// Where the open tab is: the connection, its database, schema and table.
+    fn render_path(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = Hsla::from(theme(cx).palette.gray.solid(8));
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(session) = &self.session {
+            let name = match Self::privacy(cx) {
+                true => "Connection".into(),
+                false => session.connection.display_name(),
+            };
+            parts.push(name);
+            if !session.single_database() {
+                parts.extend(session.database.clone());
+            }
+            if let Some(tab) = session.tabs.current() {
+                parts.extend(tab.schema.clone().filter(|_| tab.entity.is_some()));
+                parts.push(tab.entity.clone().unwrap_or_else(|| tab.title.clone()));
+            }
+        }
+        let parts = parts.into_iter().enumerate().map(|(index, part)| {
+            div()
+                .flex()
+                .items_center()
+                .min_w(px(0.))
+                .when(index > 0, |this| {
+                    let arrow = icon(icons::CHEVRON_RIGHT).text_size(z(15.));
+                    this.child(arrow.text_color(muted).mx(z(2.)))
+                })
+                .child(div().min_w(px(0.)).truncate().child(part))
+        });
+        div()
+            .flex()
+            .items_center()
+            .min_w(px(0.))
+            .max_w(relative(0.5))
+            .px(z(8.))
+            .children(parts.collect::<Vec<_>>())
+            .into_any_element()
+    }
+
+    /// Tinted if something failed, or if there are changes to save.
     fn render_statusbar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.session.as_ref()?;
+        self.session.as_ref()?;
         let theme = theme(cx);
-        let color = label_color(&session.connection.label_color, theme);
         let items = match self.active_table() {
             Some(table) => self.render_table_status(table, cx),
             None => match self.active_query() {
@@ -724,12 +727,12 @@ impl Workspace {
             },
         };
         let palette = &theme.palette;
-        let (bg, fg) = match (self.table_state(cx), color) {
-            ((true, _), _) => (palette.red.solid(9), white()),
-            ((_, true), _) => (palette.orange.solid(9), white()),
-            (_, Some(color)) => (color.alpha(0.85), white()),
-            (_, None) => (theme.statusbar_bg, theme.statusbar_fg.into()),
+        let (bg, fg) = match self.table_state(cx) {
+            (true, _) => (palette.red.solid(3), palette.red.solid(11)),
+            (_, true) => (palette.orange.solid(3), palette.orange.solid(11)),
+            _ => (theme.statusbar_bg, theme.statusbar_fg),
         };
+        let path = self.render_path(cx);
         Some(
             div()
                 .id("statusbar")
@@ -739,11 +742,12 @@ impl Workspace {
                 .h(r(2.1))
                 .px(z(5.6))
                 .text_size(z(12.))
-                .font_weight(FontWeight::MEDIUM)
                 .border_t_1()
-                .border_color(Hsla::from(theme.palette.gray.alpha(4)))
+                .border_color(Hsla::from(palette.gray.alpha(5)))
                 .bg(Hsla::from(bg))
-                .text_color(fg)
+                .text_color(Hsla::from(fg))
+                .child(path)
+                .child(div().flex_1())
                 .children(items)
                 .seen(),
         )

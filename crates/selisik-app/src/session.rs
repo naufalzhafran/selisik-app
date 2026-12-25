@@ -227,7 +227,7 @@ impl Workspace {
             id: self.next_session,
             database: active_database(&connection),
             databases: vec![],
-            tree: Tree::new(window, cx),
+            tree: Tree::new(connection.kind != ConnectionKind::Redis, window, cx),
             tabs: Tabs::new(tabs),
             tables: HashMap::new(),
             query_tabs: HashMap::new(),
@@ -699,13 +699,15 @@ impl Workspace {
                     Item::separator(),
                     script.disabled(redis),
                     select.disabled(redis),
+                    Item::separator(),
                     rename.off(unless(!sqlite_view, "Renaming views")),
-                    drop.off(blocked.clone()),
-                    truncate.off(unless(is_table, "Truncating views")),
                     duplicate.off(unless(is_table, "Duplicating views")),
+                    Item::separator(),
+                    truncate.off(unless(is_table, "Truncating views")).danger(),
+                    drop.off(blocked.clone()).danger(),
                 ]
             }
-            Entry::Column(_) => vec![],
+            Entry::Group(..) | Entry::Column(_) => vec![],
         }
     }
 

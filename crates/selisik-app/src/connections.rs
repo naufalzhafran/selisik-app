@@ -1,7 +1,7 @@
-//! Saved connections: the list in the sidebar, and what can be done with them.
+//! Saved connections, and what can be done with them.
 
+use crate::home::Shelf;
 use crate::overlay::{Dialog, Item, Prompt};
-use crate::tree::heading;
 use crate::{State, Workspace};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -10,7 +10,7 @@ use selisik_core::connection::{ConnectionKind, SavedConnection};
 use selisik_core::library::{Folder, FolderKind, RecentConnection};
 use selisik_core::settings::SortOrder;
 use selisik_ui::controls::*;
-use selisik_ui::{icons, theme};
+use selisik_ui::theme;
 use std::rc::Rc;
 
 /// What is saved about connections, as read last.
@@ -97,11 +97,16 @@ impl Workspace {
         }
         let known = &self.library;
         self.selected.retain(|id| known.connection(*id).is_some());
+        if let Shelf::Folder(id) = self.shelf
+            && !known.folders.iter().any(|folder| folder.id == id)
+        {
+            self.shelf = Shelf::All;
+        }
         cx.notify();
     }
 
     /// Shows what went wrong, or lets every window read the list again.
-    fn library_result<T>(
+    pub(crate) fn library_result<T>(
         &mut self,
         result: selisik_core::Result<T>,
         window: &mut Window,
@@ -176,7 +181,7 @@ impl Workspace {
     }
 
     /// Puts a connection before another one.
-    fn drop_before(
+    pub(crate) fn drop_before(
         &mut self,
         target: &MoveTarget,
         before: i64,
@@ -254,7 +259,7 @@ impl Workspace {
         self.confirm(title, message, "Delete", run, window, cx);
     }
 
-    fn ask_delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn ask_delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.selected.clone();
         let title = format!("Delete {} connections?", ids.len());
         let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -352,7 +357,12 @@ impl Workspace {
         self.library_result(result, window, cx);
     }
 
-    fn new_folder(&mut self, parent: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_folder(
+        &mut self,
+        parent: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         const NAME: &str = "Untitled folder";
         let database = &State::get(cx).database;
         let kind = FolderKind::Connections;
@@ -415,7 +425,7 @@ impl Workspace {
         self.library_result(result, window, cx);
     }
 
-    fn connection_menu(&self, connection: &SavedConnection) -> Vec<Item> {
+    pub(crate) fn connection_menu(&self, connection: &SavedConnection) -> Vec<Item> {
         let Some(id) = connection.id else {
             return vec![];
         };
@@ -475,7 +485,7 @@ impl Workspace {
         items
     }
 
-    fn folder_menu(&self, folder: &Folder) -> Vec<Item> {
+    pub(crate) fn folder_menu(&self, folder: &Folder) -> Vec<Item> {
         let id = folder.id;
         let name = folder.name.clone();
         let target = MoveTarget::Folder {
@@ -542,7 +552,7 @@ impl Workspace {
         self.open_dialog(Dialog::Prompt(prompt), window, cx);
     }
 
-    fn select_connection(&mut self, id: i64, cx: &mut Context<Self>) {
+    pub(crate) fn select_connection(&mut self, id: i64, cx: &mut Context<Self>) {
         match self.selected.iter().position(|other| *other == id) {
             Some(index) => {
                 self.selected.remove(index);
@@ -552,440 +562,49 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn render_connections(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let filter = self
-            .connection_filter
-            .read(cx)
-            .value()
-            .trim()
-            .to_lowercase();
-        let new = round_button(
-            "new-connection-side",
-            icon(icons::ADD),
-            "New Connection",
-            "New Connection",
-            cx,
-        )
-        .size(z(28.))
-        .on_click(cx.listener(|this, _, window, cx| this.new_connection(None, window, cx)))
-        .seen();
-        let top = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(z(3.5))
-            .px(r(0.8))
-            .pt(r(0.8))
-            .pb(r(0.5))
-            .child(text_field(
-                "connection-filter",
-                &self.connection_filter,
-                None,
-                window,
-                cx,
-            ))
-            .child(new);
-
-        let pinned: Vec<_> = self
-            .library
-            .pinned
-            .iter()
-            .filter_map(|id| self.library.connection(*id))
-            .collect();
-        let pinned = (!pinned.is_empty() && filter.is_empty()).then(|| {
-            let count = pinned.len();
-            let rows: Vec<_> = pinned
-                .into_iter()
-                .map(|connection| self.render_connection(connection, 0, "pinned-row", window, cx))
-                .collect();
-            div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .max_h(relative(0.4))
-                .child(heading("Pinned", cx).child(badge(count.to_string(), cx)))
-                .child(
-                    div()
-                        .id("pinned-connections")
-                        .overflow_y_scroll()
-                        .px(r(0.4))
-                        .children(rows),
-                )
-        });
-
-        let mut rows = Vec::new();
-        if filter.is_empty() {
-            self.render_folder(None, 0, &mut rows, window, cx);
-        } else {
-            for connection in &self.library.connections {
-                let text = format!(
-                    "{} {}",
-                    connection.display_name(),
-                    connection.connection_string()
-                );
-                if text.to_lowercase().contains(&filter) {
-                    rows.push(self.render_connection(connection, 0, "saved-row", window, cx));
-                }
-            }
-        }
-        let none = rows.is_empty().then(|| {
-            let term = self.connection_filter.read(cx).value();
-            let text = match filter.is_empty() {
-                true => "No Saved Connections".into(),
-                false => format!("No connections match \"{}\"", term.trim()),
-            };
-            div().px(r(0.6)).py(r(0.4)).text_size(r(0.85)).child(text)
-        });
-
-        let folder = icon_button(
-            "new-folder",
-            icons::CREATE_NEW_FOLDER,
-            "New Folder",
-            16.,
-            cx,
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.new_folder(None, window, cx)))
-        .seen();
-        let refresh = icon_button("refresh-connections", icons::REFRESH, "Refresh", 16., cx)
-            .on_click(cx.listener(|_, _, _, cx| State::library_changed(cx)))
-            .seen();
-        let sort = icon_button("sort-connections", icons::SORT, "Sort By", 16., cx);
-        let choices = |_: &Self, _: &mut Window, cx: &mut Context<Self>| {
-            let settings = State::get(cx).settings();
-            let (by, order) = (
-                settings.connections_sort_by.clone(),
-                settings.connections_sort_order,
-            );
-            let mut items = vec![Item::heading("Sort by")];
-            items.extend(SORTS.into_iter().map(|(id, name)| {
-                Item::new(
-                    name,
-                    move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                        this.sort_connections(id, order, window, cx);
-                    },
-                )
-                .checked(by == id)
-            }));
-            items.push(Item::separator());
-            let by = SORTS
-                .iter()
-                .find(|(id, _)| *id == by)
-                .map_or("name", |(id, _)| id);
-            for (name, new) in [
-                ("Ascending", SortOrder::Asc),
-                ("Descending", SortOrder::Desc),
-            ] {
-                items.push(
-                    Item::new(name, move |this, window, cx| {
-                        this.sort_connections(by, new, window, cx);
-                    })
-                    .checked(order == new),
-                );
-            }
-            items
-        };
-        let count = self.library.connections.len();
-        let sorting = self.menu_is_open("sort-connections");
-        let saved = heading("Saved", cx)
-            .child(badge(count.to_string(), cx))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap(r(0.4))
-                    .when(!sorting, |this| {
-                        this.invisible()
-                            .group_hover("connections-sidebar", |style| style.visible())
-                    })
-                    .child(folder)
-                    .child(refresh)
-                    .child(self.with_menu("sort-connections", sort, choices, cx)),
-            );
-
-        let bulk = (!self.selected.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_none()
-                .justify_end()
-                .gap(r(0.4))
-                .p(r(0.6))
-                .child(
-                    small(button("select-none", "Cancel", ButtonKind::Flat, cx))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.selected.clear();
-                            cx.notify();
-                        }))
-                        .seen(),
-                )
-                .child(
-                    small(button("remove-selected", "Remove", ButtonKind::Danger, cx))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.ask_delete_selected(window, cx);
-                        }))
-                        .seen(),
-                )
-        });
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(top)
-            .children(pinned)
-            .child(saved)
-            .child(
-                div()
-                    .id("saved-connections")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px(r(0.4))
-                    // Outside of all folders.
-                    .on_drop(cx.listener(|this, target: &MoveTarget, window, cx| {
-                        this.move_to_folder(target.clone(), None, window, cx);
-                    }))
-                    .children(rows)
-                    .children(none),
+    /// The ways to sort, for a menu.
+    pub(crate) fn sort_items(&self, cx: &App) -> Vec<Item> {
+        let settings = State::get(cx).settings();
+        let (current, order) = (
+            settings.connections_sort_by.clone(),
+            settings.connections_sort_order,
+        );
+        let mut items = vec![Item::heading("Sort by")];
+        items.extend(SORTS.into_iter().map(|(id, name)| {
+            Item::new(
+                name,
+                move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.sort_connections(id, order, window, cx);
+                },
             )
-            .children(bulk)
-            .into_any_element()
-    }
-
-    fn render_folder(
-        &self,
-        parent: Option<i64>,
-        depth: usize,
-        rows: &mut Vec<AnyElement>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let theme = theme(cx);
-        let hover = Hsla::from(theme.btn_bg_hover);
-        let over = Hsla::from(theme.palette.primary.alpha(6));
-        for folder in &self.library.folders {
-            if folder.parent_id != parent {
-                continue;
-            }
-            let (id, expanded) = (folder.id, folder.expanded);
-            let target = MoveTarget::Folder {
-                id,
-                name: folder.name.clone(),
-            };
-            let chevron = if expanded {
-                icons::EXPAND_MORE
-            } else {
-                icons::KEYBOARD_ARROW_RIGHT
-            };
-            let menu = {
-                let folder = folder.clone();
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    let items = this.folder_menu(&folder);
-                    this.open_context_menu(event.position, items, cx);
+            .checked(current == id)
+        }));
+        items.push(Item::separator());
+        let by = SORTS
+            .iter()
+            .find(|(id, _)| *id == current)
+            .map_or("name", |(id, _)| id);
+        for (name, new) in [
+            ("Ascending", SortOrder::Asc),
+            ("Descending", SortOrder::Desc),
+        ] {
+            items.push(
+                Item::new(name, move |this, window, cx| {
+                    this.sort_connections(by, new, window, cx);
                 })
-            };
-            rows.push(
-                div()
-                    .id(("folder", id as u64))
-                    .aria_label(folder.name.clone())
-                    .aria_expanded(expanded)
-                    .flex()
-                    .items_center()
-                    .h(r(1.75))
-                    .pl(r(depth as f32))
-                    .pr(r(0.8))
-                    .rounded(z(4.))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .drag_over::<MoveTarget>(move |style, _, _, _| style.bg(over))
-                    .child(icon(chevron).text_size(r(1.25)))
-                    .child(icon(icons::FOLDER).text_size(r(1.)).ml(r(0.25)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .ml(r(0.5))
-                            .child(self.name_or_input(&target, folder.name.clone())),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let database = &State::get(cx).database;
-                        let kind = FolderKind::Connections;
-                        let result = database.expand_folder(kind, id, !expanded);
-                        this.library_result(result, window, cx);
-                    }))
-                    .on_mouse_down(MouseButton::Right, menu)
-                    .on_drag(target, |target, _, _, cx| cx.new(|_| target.clone()))
-                    .on_drop(cx.listener(move |this, target: &MoveTarget, window, cx| {
-                        cx.stop_propagation();
-                        this.move_to_folder(target.clone(), Some(id), window, cx);
-                    }))
-                    .seen(),
+                .checked(order == new),
             );
-            if !expanded {
-                continue;
-            }
-            let before = rows.len();
-            self.render_folder(Some(id), depth + 1, rows, window, cx);
-            if rows.len() == before {
-                rows.push(
-                    div()
-                        .pl(r(depth as f32 + 1.55))
-                        .my(r(0.25))
-                        .opacity(0.6)
-                        .child("No Connections")
-                        .into_any_element(),
-                );
-            }
         }
-        for connection in &self.library.connections {
-            if connection.folder_id == parent {
-                rows.push(self.render_connection(connection, depth, "saved-row", window, cx));
-            }
-        }
+        items
     }
 
-    fn name_or_input(&self, target: &MoveTarget, name: String) -> AnyElement {
+    pub(crate) fn name_or_input(&self, target: &MoveTarget, name: String) -> AnyElement {
         match &self.renaming {
             Some(renaming) if renaming.target == *target => {
                 bare_input(&renaming.input).px(px(0.)).into_any_element()
             }
             _ => div().truncate().child(name).into_any_element(),
         }
-    }
-
-    fn render_connection(
-        &self,
-        connection: &SavedConnection,
-        depth: usize,
-        list: &'static str,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = theme(cx);
-        let gray = &theme.palette.gray;
-        let id = connection.id.unwrap_or_default();
-        let name = connection.display_name();
-        let target = MoveTarget::Connection {
-            id,
-            name: name.clone(),
-        };
-        let active = self
-            .form
-            .as_ref()
-            .is_some_and(|form| form.draft.id == Some(id));
-        let selected = self.selected.contains(&id);
-        let muted = Hsla::from(gray.solid(10));
-        let hover = Hsla::from(theme.btn_bg_hover);
-        let label = label_color(&connection.label_color, theme).unwrap_or(gray.solid(6));
-        let subtitle = match Self::privacy(cx) {
-            true => "******".into(),
-            false => connection.short_string(),
-        };
-        let pinned = self.library.pinned.contains(&id);
-        let group = SharedString::from(format!("{list}-{id}"));
-        let pin = {
-            let (path, title) = match pinned {
-                true => (icons::PIN, "Unpin"),
-                false => (icons::PIN_OUTLINE, "Pin"),
-            };
-            image_button((list, id as usize * 2 + 1), path, title, 13., cx)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.set_connection_pinned(id, !pinned, window, cx);
-                }))
-                .seen()
-        };
-        let click = {
-            let connection = connection.clone();
-            cx.listener(move |this, event: &ClickEvent, window, cx| {
-                let modifiers = event.modifiers();
-                if modifiers.secondary(cx) || modifiers.shift {
-                    this.select_connection(id, cx);
-                } else if event.click_count() > 1 {
-                    this.connect(connection.clone(), window, cx);
-                } else {
-                    this.edit(connection.clone(), window, cx);
-                }
-            })
-        };
-        let menu = {
-            let connection = connection.clone();
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                let items = this.connection_menu(&connection);
-                this.open_context_menu(event.position, items, cx);
-            })
-        };
-        let line = Hsla::from(theme.palette.primary.solid(9));
-        div()
-            .id((list, id as usize * 2))
-            .aria_label(name.clone())
-            .group(group.clone())
-            .flex()
-            .items_center()
-            .py(r(0.4))
-            .pr(r(0.2))
-            .pl(r(0.5 + depth as f32 * 1.15))
-            .rounded(z(4.))
-            .border_t_2()
-            .border_color(transparent_black())
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover))
-            .when(active, |this| this.bg(Hsla::from(gray.solid(5))))
-            .when(selected, |this| {
-                this.bg(Hsla::from(theme.palette.primary.alpha(5)))
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .w(z(3.))
-                    .h(z(30.))
-                    .mr(r(0.68))
-                    .rounded(z(3.))
-                    .bg(Hsla::from(label)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .child(div().min_w(px(0.)).child(self.name_or_input(&target, name)))
-                            .when(connection.read_only, |this| {
-                                this.child(
-                                    icon(icons::LOCK).text_size(r(0.9)).ml(r(0.35)).opacity(0.6),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(r(0.8))
-                            .text_color(muted)
-                            .child(subtitle),
-                    ),
-            )
-            .child(badge(connection.kind.id(), cx).ml(r(0.4)).text_size(r(0.8)))
-            .child(
-                div()
-                    .flex_none()
-                    .when(!pinned, |this| {
-                        this.invisible().group_hover(group, |style| style.visible())
-                    })
-                    .child(pin),
-            )
-            .on_click(click)
-            .on_mouse_down(MouseButton::Right, menu)
-            .on_drag(target, |target, _, _, cx| cx.new(|_| target.clone()))
-            .drag_over::<MoveTarget>(move |style, _, _, _| style.border_color(line))
-            .on_drop(cx.listener(move |this, target: &MoveTarget, window, cx| {
-                cx.stop_propagation();
-                this.drop_before(target, id, window, cx);
-            }))
-            .seen()
     }
 }
 

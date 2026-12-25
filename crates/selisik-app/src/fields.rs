@@ -54,7 +54,7 @@ pub(crate) struct FieldColumn {
 impl FieldColumn {
     pub fn new(title: &'static str, kind: Kind) -> Self {
         let (width, grow) = match kind {
-            Kind::Check => (70., 0.),
+            Kind::Check => (92., 0.),
             _ => (120., 1.),
         };
         Self {

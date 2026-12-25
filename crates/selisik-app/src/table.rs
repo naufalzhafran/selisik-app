@@ -1656,7 +1656,7 @@ impl Workspace {
             Some(keys) => format!("{name} ({keys})"),
             None => name.into(),
         };
-        let refresh = round_button(
+        let refresh = toolbar_button(
             "table-refresh",
             icon(icons::REFRESH),
             "Refresh table",
@@ -1670,13 +1670,28 @@ impl Workspace {
             true => "Read Only Mode is enabled for this connection. Cannot add rows.".into(),
             false => with_keys("Add row", "general.addRow", cx),
         };
-        let add = round_button("table-add-row", icon(icons::ADD), "Add row", hint, cx)
+        let add = toolbar_button("table-add-row", icon(icons::ADD), "Add row", hint, cx)
             .when(!can_insert, |this| this.opacity(0.4).cursor_default())
             .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx)))
             .seen();
+        let can_delete = editable && grid.has_selection();
+        let delete = toolbar_button(
+            "table-delete-row",
+            icon(icons::REMOVE),
+            "Delete row",
+            "Delete selected rows",
+            cx,
+        )
+        .when(!can_delete, |this| this.opacity(0.4).cursor_default())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if can_delete {
+                this.with_grid(window, cx, |grid, _, cx| grid.delete_rows(cx));
+            }
+        }))
+        .seen();
         let hidden_columns = (hidden > 0).then(|| {
             let hint = format!("{} hidden", plural(hidden, "column"));
-            round_button(
+            toolbar_button(
                 "table-hidden-columns",
                 icon(icons::VISIBILITY_OFF),
                 "Hidden columns",
@@ -1710,14 +1725,14 @@ impl Workspace {
                 .seen()
         });
         let edits = (pending > 0).then(|| {
-            let reset = tool(button("table-reset", "Reset", ButtonKind::Flat, cx))
+            let reset = tool(button("table-reset", "Discard", ButtonKind::Flat, cx))
                 .on_click(cx.listener(|this, _, window, cx| this.discard_edits(window, cx)))
                 .seen();
             let label = if table.applying { "Applying" } else { "Apply" };
             let apply = tool(button("table-apply", label, ButtonKind::Primary, cx))
                 .rounded_r_none()
                 .gap(r(0.3))
-                .child(badge(pending.to_string(), cx))
+                .child(primary_badge(pending.to_string(), cx))
                 .on_click(cx.listener(|this, _, window, cx| this.apply_edits(window, cx)))
                 .seen();
             let more = tool(button("table-apply-menu", "", ButtonKind::Primary, cx))
@@ -1753,18 +1768,14 @@ impl Workspace {
                     cx,
                 )))
         });
-        let structure = round_button(
-            "table-structure",
-            icon(icons::SCHEMA),
-            "View Structure",
-            "View Structure",
-            cx,
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.open_structure(window, cx)))
-        .seen();
+        let structure =
+            toolbar_text_button("table-structure", icon(icons::VIEW_COLUMN), "Structure", cx)
+                .tooltip(tooltip("Columns, indexes and relations"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_structure(window, cx)))
+                .seen();
         let filtered = !filter::is_empty(&table.filter);
         let is_table = table.is_table;
-        let more = round_button("table-more", icon(icons::MORE_HORIZ), "More", "More", cx);
+        let more = toolbar_button("table-more", icon(icons::MORE_HORIZ), "More", "More", cx);
         let items = move |this: &Self, _: &mut Window, _: &mut Context<Self>| {
             let sql = this
                 .session
@@ -1795,38 +1806,50 @@ impl Workspace {
                 .disabled(!sql),
             ]
         };
-        let group = || {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(r(0.25))
-                .min_h(z(32.))
-        };
+        let line = Hsla::from(theme.palette.gray.alpha(5));
         div()
-            .id("table-toolbar")
-            .flex()
             .flex_none()
-            .items_start()
-            .gap(r(0.75))
-            .px(r(0.5))
-            .py(z(3.3))
-            .text_size(r(0.78))
-            .border_b_1()
-            .border_color(Hsla::from(theme.palette.gray.alpha(4)))
             .child(
-                group()
+                div()
+                    .id("table-toolbar")
+                    .flex()
+                    .items_center()
+                    .gap(z(2.))
+                    .h(z(40.))
+                    .px(z(8.))
+                    // In a narrow window.
+                    .overflow_x_scroll()
+                    .text_size(r(0.9))
+                    .border_b_1()
+                    .border_color(line)
+                    .child(self.render_pages(table, cx))
+                    .child(toolbar_line(cx))
                     .child(refresh)
                     .child(add)
+                    .child(delete)
                     .children(hidden_columns)
-                    .children(notice),
-            )
-            .child(self.render_filter(table, window, cx))
-            .child(
-                group()
-                    .children(edits)
+                    .children(notice)
+                    .children(edits.map(|edits| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(z(4.))
+                            .child(toolbar_line(cx))
+                            .child(edits)
+                    }))
+                    .child(div().flex_1())
                     .child(structure)
                     .child(self.with_menu("table-more", more, items, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .px(z(8.))
+                    .py(z(4.))
+                    .text_size(r(0.9))
+                    .border_b_1()
+                    .border_color(line)
+                    .child(self.render_filter(table, window, cx)),
             )
             .into_any_element()
     }
@@ -1913,32 +1936,33 @@ impl Workspace {
             .session
             .as_ref()
             .is_some_and(|session| session.driver.dialect().is_some());
-        let mut toggle = sql.then(|| {
-            let glyph = match table.raw {
-                true => outlined_icon(icons::FILTER_ALT),
-                false => icon(icons::CODE),
+        let toggle = sql.then(|| {
+            let (glyph, label) = match table.raw {
+                true => (outlined_icon(icons::FILTER_ALT), "Filter builder"),
+                false => (icon(icons::CODE), "Write SQL"),
             };
-            let name = "Toggle Filter Type";
-            round_button("filter-type", glyph, name, name, cx)
+            toolbar_text_button("filter-type", glyph, label, cx)
+                .aria_label("Toggle Filter Type")
+                .tooltip(tooltip(match table.raw {
+                    true => "Choose columns and values instead of writing SQL",
+                    false => "Write the condition as SQL",
+                }))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter(window, cx)))
                 .seen()
         });
-        let submit = |name: &'static str, cx: &mut Context<Self>| {
-            tool(button("filter-submit", "", ButtonKind::Primary, cx))
-                .aria_label(name)
-                .size(z(26.))
-                .px(px(0.))
-                .rounded_full()
-                .child(icon(icons::SEARCH).text_size(z(17.)))
-                .tooltip(tooltip(name))
-                .on_click(cx.listener(|this, _, window, cx| this.submit_filter(window, cx)))
-                .seen()
-        };
+        let submit = tool(button(
+            "filter-submit",
+            "Apply filter",
+            ButtonKind::Flat,
+            cx,
+        ))
+        .on_click(cx.listener(|this, _, window, cx| this.submit_filter(window, cx)))
+        .seen();
         let row = || {
             div()
                 .flex()
                 .items_center()
-                .gap(z(5.5))
+                .gap(z(6.))
                 .w_full()
                 .min_h(z(32.))
         };
@@ -1953,10 +1977,7 @@ impl Workspace {
                 .seen();
             let empty = table.raw_input.read(cx).value().is_empty();
             let focused = table.raw_input.read(cx).focus_handle(cx).is_focused(window);
-            let filled = Hsla::from(theme(cx).palette.gray.alpha(3));
             let field = field_frame(focused, cx)
-                .bg(filled)
-                .when(!focused, |this| this.border_color(transparent_black()))
                 .id("filter-text")
                 .when(sql, |this| {
                     this.child(
@@ -1964,7 +1985,7 @@ impl Workspace {
                             .flex_none()
                             .pl(r(0.6))
                             .font_family(crate::home::MONO)
-                            .text_size(r(0.72))
+                            .text_size(r(0.85))
                             .text_color(muted)
                             .child("WHERE"),
                     )
@@ -1975,9 +1996,9 @@ impl Workspace {
             return row()
                 .flex_1()
                 .min_w(px(0.))
-                .children(toggle)
                 .child(div().flex_1().min_w(px(0.)).child(field))
-                .child(submit("Filter", cx))
+                .child(submit)
+                .children(toggle)
                 .into_any_element();
         }
         let ilike = self
@@ -2020,7 +2041,7 @@ impl Workspace {
             let joined = (index > 0).then(|| {
                 let label = if line.or { "OR" } else { "AND" };
                 small(button(("filter-join", index), label, ButtonKind::Flat, cx))
-                    .w(z(34.))
+                    .w(z(42.))
                     .px(px(0.))
                     .tooltip(tooltip("Toggle Filter AND / OR"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -2030,12 +2051,8 @@ impl Workspace {
                     .seen()
             });
             let start = match index {
-                0 => div()
-                    .w(z(34.))
-                    .flex()
-                    .justify_center()
-                    .children(toggle.take()),
-                _ => div().w(z(34.)).children(joined),
+                0 => div().w(z(46.)).flex_none().text_color(muted).child("Where"),
+                _ => div().w(z(46.)).flex_none().children(joined),
             };
             let remove = icon_button(
                 ("filter-remove", index),
@@ -2075,16 +2092,18 @@ impl Workspace {
                         .child(value),
                 )
                 .when(table.lines.len() > 1, |this| this.child(remove))
-                .when(index == 0, |this| {
-                    let add = icon_button("filter-add", icons::ADD, "Add filter", 17., cx)
-                        .on_click(cx.listener(|this, _, window, cx| this.add_line(window, cx)))
-                        .seen();
-                    this.child(add).child(submit("Apply filter", cx))
-                })
-                .when(index > 0, |this| this.child(div().w(z(51.)).flex_none()))
         });
         let lines: Vec<_> = lines.collect();
-        div()
+        let add = toolbar_button(
+            "filter-add",
+            icon(icons::ADD),
+            "Add filter",
+            "Add filter",
+            cx,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.add_line(window, cx)))
+        .seen();
+        let lines = div()
             .id("filter-lines")
             .flex()
             .flex_col()
@@ -2092,7 +2111,25 @@ impl Workspace {
             .min_w(px(0.))
             .max_h(z(180.))
             .overflow_y_scroll()
-            .children(lines)
+            .children(lines);
+        div()
+            .flex()
+            .flex_1()
+            .min_w(px(0.))
+            .items_start()
+            .gap(z(6.))
+            .child(lines)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(z(6.))
+                    .h(z(32.))
+                    .child(add)
+                    .child(submit)
+                    .children(toggle),
+            )
             .into_any_element()
     }
 
@@ -2145,31 +2182,9 @@ impl Workspace {
         }
     }
 
-    /// What the status bar shows for a table.
-    pub(crate) fn render_table_status(
-        &self,
-        table: &TableTab,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let hover = Hsla::from(theme(cx).palette.gray.alpha(4));
-        let item = |id: &'static str, glyph: char, text: String, hint: String| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(text.clone())
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(r(0.5))
-                .h_full()
-                .px(z(7.7))
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .child(icon(glyph).text_size(z(16.)))
-                .child(text)
-                .tooltip(tooltip(hint))
-        };
-        let (count, hint) = match table.count {
+    /// The page of a table, and how many rows it has.
+    fn render_pages(&self, table: &TableTab, cx: &mut Context<Self>) -> AnyElement {
+        let (count, hint): (String, String) = match table.count {
             Count::Unknown => (
                 "Count rows".into(),
                 "Click to fetch total record count".into(),
@@ -2184,22 +2199,113 @@ impl Workspace {
             ),
             Count::Failed => ("error".into(), "Click to fetch total record count".into()),
         };
-        let count = item("status-count", icons::TAG, count, hint)
+        let count = tool(button("status-count", count, ButtonKind::Plain, cx))
+            .tooltip(tooltip(hint))
             .on_click(cx.listener(|this, _, window, cx| this.count_rows(None, window, cx)))
             .seen();
+        let (page, back, next) = (table.page, table.page > 1, table.has_next);
+        // Always there, so that nothing moves while turning pages.
+        let step = |id: &'static str, glyph: char, name: &'static str, on: bool, cx: &App| {
+            toolbar_button(id, icon(glyph), name, name, cx)
+                .w(z(24.))
+                .when(!on, |this| this.opacity(0.35).cursor_default())
+        };
+        let last = next && self.can_skip_to_last();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(
+                step("page-first", icons::FIRST_PAGE, "First Page", back, cx)
+                    .when(back, |this| {
+                        this.on_click(cx.listener(|this, _, window, cx| {
+                            this.go_to_page(1, window, cx);
+                        }))
+                    })
+                    .seen(),
+            )
+            .child(
+                step(
+                    "page-previous",
+                    icons::NAVIGATE_BEFORE,
+                    "Previous Page",
+                    back,
+                    cx,
+                )
+                .when(back, |this| {
+                    this.on_click(cx.listener(move |this, _, window, cx| {
+                        this.go_to_page(page - 1, window, cx);
+                    }))
+                })
+                .seen(),
+            )
+            .child(div().ml(z(4.)).child("Page"))
+            .child(
+                field_frame(false, cx)
+                    .id("page-number")
+                    .w(z(44.))
+                    .h(z(24.))
+                    .mx(z(6.))
+                    .overflow_hidden()
+                    .child(
+                        bare_input(&table.page_input)
+                            .h(z(22.))
+                            .px(z(4.))
+                            .py(px(0.))
+                            .text_align(TextAlign::Center),
+                    )
+                    .seen(),
+            )
+            .child(
+                step("page-next", icons::NAVIGATE_NEXT, "Next Page", next, cx)
+                    .when(next, |this| {
+                        this.on_click(cx.listener(move |this, _, window, cx| {
+                            this.go_to_page(page + 1, window, cx);
+                        }))
+                    })
+                    .seen(),
+            )
+            .child(
+                step("page-last", icons::LAST_PAGE, "Last Page", last, cx)
+                    .when(last, |this| {
+                        this.on_click(cx.listener(|this, _, window, cx| {
+                            this.go_to_last_page(window, cx);
+                        }))
+                    })
+                    .seen(),
+            )
+            .child(count)
+            .into_any_element()
+    }
+
+    /// What the status bar shows for a table.
+    pub(crate) fn render_table_status(
+        &self,
+        table: &TableTab,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let hover = Hsla::from(theme(cx).palette.gray.alpha(4));
         let updated = table.updated.map(|at| {
             let ago = match at.elapsed().as_secs() {
                 0..10 => "just now".into(),
                 seconds => crate::text::time_ago(seconds as i64),
             };
-            item(
-                "status-updated",
-                icons::UPDATE,
-                ago,
-                "Click to refresh".into(),
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.refresh_table(window, cx)))
-            .seen()
+            let text = format!("Updated {ago}");
+            div()
+                .id("status-updated")
+                .role(Role::Button)
+                .aria_label(text.clone())
+                .flex()
+                .flex_none()
+                .items_center()
+                .h_full()
+                .px(z(8.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .child(text)
+                .tooltip(tooltip("Click to refresh"))
+                .on_click(cx.listener(|this, _, window, cx| this.refresh_table(window, cx)))
+                .seen()
         });
         let error = table.error.clone().map(|error| {
             let line = error.replace('\n', " ");
@@ -2210,101 +2316,13 @@ impl Workspace {
                 .items_center()
                 .min_w(px(0.))
                 .gap(r(0.5))
-                .px(z(7.7))
+                .px(z(8.))
                 .child(icon(icons::ERROR_OUTLINE).text_size(z(16.)))
                 .child(div().min_w(px(0.)).truncate().child(line))
                 .tooltip(tooltip(error))
                 .seen()
         });
-        let step = |id: &'static str, glyph: char, name: &'static str| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(name)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(z(22.))
-                .rounded(z(4.))
-                .child(icon(glyph).text_size(z(18.)))
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .tooltip(tooltip(name))
-        };
-        let (page, next) = (table.page, table.has_next);
-        let back = page > 1;
-        let pages = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(r(0.1))
-            .child(
-                div()
-                    .opacity(0.7)
-                    .mr(r(0.3))
-                    .text_size(r(0.75))
-                    .child("Page"),
-            )
-            .when(back, |this| {
-                this.child(
-                    step("page-first", icons::FIRST_PAGE, "First Page")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.go_to_page(1, window, cx);
-                        }))
-                        .seen(),
-                )
-                .child(
-                    step("page-previous", icons::NAVIGATE_BEFORE, "Previous Page")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.go_to_page(page - 1, window, cx);
-                        }))
-                        .seen(),
-                )
-            })
-            .child(
-                div()
-                    .id("page-number")
-                    .flex()
-                    .items_center()
-                    .w(z(44.))
-                    .h(z(20.))
-                    .rounded(z(4.))
-                    .bg(hover)
-                    .overflow_hidden()
-                    .child(
-                        bare_input(&table.page_input)
-                            .h(z(20.))
-                            .px(z(4.))
-                            .py(px(0.))
-                            .text_align(TextAlign::Center)
-                            .text_size(r(0.75)),
-                    )
-                    .seen(),
-            )
-            .when(next, |this| {
-                this.child(
-                    step("page-next", icons::NAVIGATE_NEXT, "Next Page")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.go_to_page(page + 1, window, cx);
-                        }))
-                        .seen(),
-                )
-            })
-            .when(next && self.can_skip_to_last(), |this| {
-                this.child(
-                    step("page-last", icons::LAST_PAGE, "Last Page")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.go_to_last_page(window, cx);
-                        }))
-                        .seen(),
-                )
-            });
-        let mut items = vec![count];
-        items.extend(updated);
-        items.extend(error);
-        items.push(div().flex_1().into_any_element());
-        items.push(pages.into_any_element());
-        items
+        error.into_iter().chain(updated).collect()
     }
 
     /// Whether the last read or save of the active table failed, or if it has

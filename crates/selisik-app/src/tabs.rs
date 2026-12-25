@@ -486,7 +486,9 @@ impl Workspace {
             .flex()
             .flex_none()
             .items_center()
-            .h(r(2.4))
+            .h(z(38.))
+            .border_b_1()
+            .border_color(Hsla::from(theme.palette.gray.alpha(5)))
             .bg(Hsla::from(theme.tabs_header_bg))
             .child(
                 div()
@@ -506,7 +508,8 @@ impl Workspace {
                     .gap(z(6.))
                     .px(z(11.))
                     .child(add)
-                    .child(self.with_menu("add-tab-menu", choose, choices, cx)),
+                    // Only Redis has more than one kind.
+                    .children(redis.then(|| self.with_menu("add-tab-menu", choose, choices, cx))),
             )
             .into_any_element()
     }
@@ -517,9 +520,17 @@ impl Workspace {
         let (tab, active) = (&tabs.list[index], tabs.active == index);
         let id = tab.id;
         let (glyph, color) = tab_icon(tab, theme);
-        let (fg, bg) = match active {
-            true => (theme.tab_active_fg, theme.tab_active_bg),
-            false => (theme.tab_fg, theme.tab_bg),
+        let fg = match active {
+            true => theme.tab_active_fg,
+            false => theme.tab_fg,
+        };
+        // Tells the two tabs a table can have apart. `all` says nothing.
+        let scope = match tab.kind {
+            TabKind::TableProperties => Some("structure".to_string()),
+            _ => match tab.title_scope.as_deref() {
+                Some("custom") => Some("filtered".into()),
+                scope => scope.filter(|scope| *scope != "all").map(Into::into),
+            },
         };
         let muted = Hsla::from(theme.palette.gray.solid(10));
         let group = SharedString::from(format!("tab-{index}"));
@@ -528,7 +539,7 @@ impl Workspace {
             title: tab.title.clone().into(),
         };
         let line = Hsla::from(theme.palette.primary.solid(9));
-        let hover = Hsla::from(theme.palette.gray.solid(5));
+        let hover = Hsla::from(theme.palette.gray.alpha(4));
         div()
             .id(("tab", index))
             .role(Role::Tab)
@@ -538,17 +549,21 @@ impl Workspace {
             .flex()
             .flex_none()
             .items_center()
+            .relative()
             .h_full()
-            .max_w(z(200.))
+            .max_w(z(260.))
+            .pl(z(4.))
             .pr(z(8.))
-            .rounded_t(z(6.))
             .border_r_1()
-            .border_color(Hsla::from(theme.palette.gray.alpha(3)))
-            .text_size(r(0.85))
+            .border_color(transparent_black())
+            .text_size(r(0.93))
             .text_color(Hsla::from(fg))
-            .bg(Hsla::from(bg))
             .cursor_pointer()
-            .when(active, |this| this.font_weight(FontWeight::SEMIBOLD))
+            .when(!active, |this| this.hover(move |style| style.bg(hover)))
+            .when(active, |this| {
+                let mark = div().absolute().left_0().right_0().bottom_0().h(z(3.));
+                this.child(mark.bg(line))
+            })
             .child(
                 div()
                     .flex()
@@ -558,15 +573,13 @@ impl Workspace {
                     .child(icon(glyph).text_size(z(15.)).text_color(Hsla::from(color))),
             )
             .child(div().min_w(px(0.)).truncate().child(tab.title.clone()))
-            .children(tab.title_scope.clone().map(|scope| {
+            .children(scope.map(|scope| {
                 div()
                     .flex_none()
-                    .ml(z(4.))
-                    .italic()
-                    .text_size(z(11.3))
-                    .font_weight(FontWeight::NORMAL)
+                    .ml(z(6.))
+                    .text_size(z(12.))
                     .text_color(muted)
-                    .child(format!("[{scope}]"))
+                    .child(scope)
             }))
             .child(
                 div()

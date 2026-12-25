@@ -1224,7 +1224,7 @@ impl Workspace {
             .seen()
         });
         let changes = (pending > 0).then(|| {
-            let reset = small(button("structure-reset", "Reset", ButtonKind::Flat, cx))
+            let reset = small(button("structure-reset", "Discard", ButtonKind::Flat, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.reset_structure(cx)))
                 .seen();
             let count = match part.error {

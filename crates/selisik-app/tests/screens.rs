@@ -315,7 +315,10 @@ mod screens {
     }
 
     fn new_connection(screen: &mut Screen, kind: &str) {
-        screen.click_id("new-connection-side");
+        if screen.shows("All connections") {
+            screen.click_id("all-connections");
+        }
+        screen.click_id("new-connection");
         screen.click(kind);
         screen.click("Next");
     }
@@ -326,7 +329,7 @@ mod screens {
         let state = State::load(data, None).unwrap();
         let mut screen = Screen::open_state("first", state);
         screen.has("Demo Database");
-        screen.has("Welcome to Selisik! Double click the demo database to explore app features or read the README.");
+        screen.has("Welcome to Selisik! Click the demo database to explore app features or read the README.");
         screen.shot("welcome");
         let path = dir.join("notes.db");
         let file = rusqlite::Connection::open(&path).unwrap();
@@ -341,12 +344,22 @@ mod screens {
         let shown = screen.with(|_, cx| State::get(cx).settings().welcome_shown);
         assert!(shown);
         screen.shot("opened");
+        screen.click_id("connection-menu");
+        screen.click("Disconnect");
+        screen.later();
+        // It is not saved, and can be opened by its path as well.
+        screen.has("notes.db");
+        screen.shot("home");
+        screen.fill("connection-filter", &path.to_string_lossy());
+        screen.shot("address");
+        screen.click_id("connect-found");
+        screen.wait("notes");
     }
 
     fn start(dir: &Path) {
         let mut screen = Screen::open("start", dir);
         screen.shot("home-empty");
-        screen.click_id("new-connection-side");
+        screen.click_id("new-connection");
         screen.shot("types");
         screen.press("escape");
         screen.has("New Connection");
@@ -402,7 +415,6 @@ mod screens {
         screen.click_id("all-connections");
 
         // Folders, pins and names.
-        screen.hover("Filter");
         screen.click_id("new-folder");
         screen.press("mod-a");
         screen.typed("Work");
@@ -424,13 +436,19 @@ mod screens {
         screen.with(|window, cx| window.drag_to(test_row, production, cx));
         assert_eq!(folder_of(&mut screen), None);
         screen.later();
+        // Out of a folder again.
+        screen.with(|window, cx| window.drag_to(test_row, ("folder", 1_u64), cx));
+        assert_eq!(folder_of(&mut screen), Some(1));
+        screen.frame();
+        screen.with(|window, cx| window.drag_to(test_row, "shelf-all", cx));
+        assert_eq!(folder_of(&mut screen), None);
+        screen.later();
         screen.with(|window, cx| window.right_click(test_row, cx));
         screen.shot("connection-menu");
         screen.click("Move");
         screen.shot("move");
         screen.click_id(("move-to", 1_u64));
         screen.click_id("dialog-accept");
-        // Its card on the right has the same name, but no menu.
         let row = ("saved-row", saved[0].id.unwrap() as usize * 2);
         screen.with(|window, cx| window.right_click(row, cx));
         screen.click("Pin");
@@ -444,6 +462,34 @@ mod screens {
             )
         });
         assert_eq!(library.0, [saved[0].id.unwrap()]);
+
+        // What the sidebar chooses, and the search.
+        screen.click_id("shelf-pinned");
+        screen.has("Shop production");
+        screen.has_not("Shop test");
+        screen.click_id("shelf-recent");
+        screen.has_not("Shop production");
+        screen.shot("recent-empty");
+        screen.click_id(("folder", 1_u64));
+        screen.has("Shop test");
+        screen.has_not("Shop production");
+        screen.shot("folder");
+        screen.click_id("shelf-all");
+        screen.fill("connection-filter", "3307");
+        screen.has("Shop test");
+        screen.has_not("Shop production");
+        screen.shot("search");
+        screen.fill("connection-filter", "nothing like it");
+        screen.press("enter");
+        screen.has_not("All connections");
+        screen.shot("search-nothing");
+        screen.click_id("shelf-all");
+        // The type can be chosen directly.
+        screen.click_id("new-connection-type");
+        screen.shot("new-types");
+        screen.click("Redis");
+        screen.has("All connections");
+        screen.click_id("all-connections");
         let moved = library.1.iter().find(|c| c.name == "Shop test").unwrap();
         assert!(moved.folder_id.is_some());
 
@@ -456,7 +502,7 @@ mod screens {
         screen.has_not("Shop test");
 
         // A failed connection is explained in the form.
-        screen.click_id("new-connection-side");
+        screen.click_id("new-connection");
         screen.click("PostgreSQL");
         screen.click("Next");
         screen.fill("host", "127.0.0.1");
@@ -464,6 +510,39 @@ mod screens {
         screen.click_id("connect");
         screen.wait("Error establishing a connection");
         screen.shot("failed");
+
+        // Many cards, also with a dark theme.
+        screen.later();
+        screen.with(|_, cx| {
+            let database = &State::get(cx).database;
+            for (kind, name) in [
+                (ConnectionKind::Mysql, "Orders"),
+                (ConnectionKind::Mariadb, "Warehouse"),
+                (ConnectionKind::Redis, "Sessions"),
+                (ConnectionKind::Sqlite, "Notes"),
+                (
+                    ConnectionKind::Postgres,
+                    "A name that is much too long for one card",
+                ),
+            ] {
+                let connection = SavedConnection {
+                    name: name.into(),
+                    host: Some("db.example.com".into()),
+                    username: Some("ada".into()),
+                    ..SavedConnection::new(kind)
+                };
+                database.save_connection(&connection).unwrap();
+            }
+        });
+        screen.click_id("all-connections");
+        screen.click_id("refresh-connections");
+        screen.has("Warehouse");
+        screen.hover("Warehouse");
+        screen.shot("many");
+        screen.with(|_, cx| {
+            State::update_settings(cx, |settings| settings.appearance = Mode::Dark);
+        });
+        screen.shot("many-dark");
     }
 
     fn sqlite(dir: &Path) {
@@ -495,15 +574,15 @@ mod screens {
         screen.right_click("products");
         screen.click("Hide");
         screen.has_not("products");
-        screen.with(|window, cx| window.hover(("entity", 0_usize), cx));
-        screen.click_id(("entity", 1_000_002_usize));
+        screen.with(|window, cx| window.hover(("entity", 1_usize), cx));
+        screen.click_id(("entity", 1_000_006_usize));
         screen.shot("pinned");
         screen.click("View hidden");
         screen.shot("hidden");
         screen.press("escape");
 
         // Tabs.
-        screen.double_click_id(("entity", 0_usize));
+        screen.double_click_id(("entity", 1_usize));
         screen.has("big_orders");
         screen.press("mod-t");
         screen.has("Query #2");
@@ -632,7 +711,7 @@ mod screens {
         screen.later();
 
         // Reading, paging, counting and sorting.
-        screen.double_click_id(("entity", 2_usize));
+        screen.double_click_id(("entity", 3_usize));
         screen.wait("Order 1");
         screen.shot("orders");
         screen.has_not("Order 101");
@@ -786,7 +865,7 @@ mod screens {
         screen.press("enter mod-s");
         screen.wait_status("not today");
         screen.shot("failed");
-        screen.click("Reset");
+        screen.click("Discard");
         screen.has("Ada L.");
 
         // The value editor.
@@ -804,7 +883,7 @@ mod screens {
         screen.shot("value-typed");
         screen.click("Minify & Apply");
         screen.has("{\"a\":[true]}");
-        screen.click("Reset");
+        screen.click("Discard");
 
         // A part of the JSON, in the viewer.
         screen.later();
@@ -821,7 +900,7 @@ mod screens {
         screen.click("Disconnect");
         screen.has("Confirmation");
         screen.press("escape");
-        screen.click("Reset");
+        screen.click("Discard");
         screen.click("Toggle Secondary Sidebar");
 
         // Quick filters and pasting.
@@ -838,7 +917,7 @@ mod screens {
         screen.press("mod-shift-v");
         screen.has("Cid");
         screen.shot("pasted");
-        screen.click("Reset");
+        screen.click("Discard");
         screen.has_not("Cid");
         screen.click("Toggle Filter Type");
         screen.fill("filter-text", "");
@@ -868,7 +947,7 @@ mod screens {
         screen.press("escape");
 
         // Rows of other tables, in the viewer.
-        screen.double_click_id(("entity", 2_usize));
+        screen.double_click_id(("entity", 3_usize));
         screen.wait("Order 7");
         screen.click("Toggle Secondary Sidebar");
         screen.click_id("viewer-menu");
@@ -879,7 +958,7 @@ mod screens {
         screen.click("Toggle Secondary Sidebar");
 
         // Without a key, rows can only be added.
-        screen.double_click_id(("entity", 1_usize));
+        screen.double_click_id(("entity", 2_usize));
         screen.wait("started");
         screen.has("Editing Disabled");
         screen.click("Add row");
@@ -897,7 +976,7 @@ mod screens {
             State::update_settings(cx, |settings| settings.appearance = Mode::Dark);
         });
         screen.later();
-        screen.double_click_id(("entity", 0_usize));
+        screen.double_click_id(("entity", 1_usize));
         screen.wait("Ada L.");
         screen.shot("dark");
 
@@ -1707,7 +1786,6 @@ mod screens {
         screen.press("mod-enter");
         screen.wait("Grace");
         screen.shot("several");
-        screen.click_id("result-select");
         screen.click("Result 1: 1 row");
         screen.has("first");
         screen.click_id("editor");
@@ -2423,7 +2501,7 @@ mod screens {
         screen.press("enter mod-s");
         screen.wait_status("never");
         screen.shot("refused");
-        screen.click("Reset");
+        screen.click("Discard");
         screen.later();
 
         // Filters and other tables.

@@ -1295,24 +1295,20 @@ impl Workspace {
             (_, true) => Some(PENDING),
             _ => None,
         };
-        let run = icon_text_button(
-            "query-run",
-            icons::PLAY_ARROW,
-            main,
-            ButtonKind::Primary,
-            cx,
-        );
-        let run = tool(run)
+        let green = Hsla::from(theme.palette.green.solid(11));
+        let play = icon(icons::PLAY_ARROW).text_color(green);
+        let run = toolbar_text_button("query-run", play, main, cx)
+            .bg(Hsla::from(theme.btn_flat_bg))
             .rounded_r_none()
             .when(blocked, |this| this.opacity(0.5))
             .when_some(hint, |this, hint| this.tooltip(tooltip(hint)))
             .on_click(cx.listener(|this, _, window, cx| this.run_action(true, window, cx)))
             .seen();
-        let more = tool(button("query-run-menu", "", ButtonKind::Primary, cx))
+        let more = tool(button("query-run-menu", "", ButtonKind::Flat, cx))
             .rounded_l_none()
-            .px(z(2.))
+            .px(z(4.))
             .border_l_1()
-            .border_color(Hsla::from(theme.background).opacity(0.4))
+            .border_color(Hsla::from(theme.background))
             .child(icon(icons::ARROW_DROP_DOWN).text_size(z(16.)));
         let runs = move |_: &Self, _: &mut Window, cx: &mut Context<Self>| {
             let run = |label: &'static str, main: bool, action: &str, cx: &App| {
@@ -1343,8 +1339,7 @@ impl Workspace {
                 to_file(other, false, "queryEditor.secondaryQueryToFileAction", cx),
             ]
         };
-        let save = tool(button("query-save", "Save", ButtonKind::Flat, cx))
-            .rounded(z(4.))
+        let save = toolbar_text_button("query-save", outlined_icon(icons::SAVE), "Save", cx)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.save_query(key, false, window, cx);
             }))
@@ -1393,17 +1388,16 @@ impl Workspace {
             .items_center()
             .justify_between()
             .gap(r(0.5))
-            .min_h(z(37.2))
-            .px(r(1.))
-            .py(r(0.2))
-            .text_size(r(0.78))
+            .min_h(z(40.))
+            .px(z(8.))
+            .text_size(r(0.9))
             .border_b_1()
-            .border_color(Hsla::from(theme.palette.gray.alpha(4)))
+            .border_color(Hsla::from(theme.palette.gray.alpha(5)))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(r(0.25))
+                    .gap(z(4.))
                     .child(div().flex().child(run).child(self.with_menu(
                         "query-run-menu",
                         more,

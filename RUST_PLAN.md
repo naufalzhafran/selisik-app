@@ -28,6 +28,13 @@ The plugin and custom-theme rows follow from having no web view: both are HTML/C
 and behavior. Text smoothing and native menus or file dialogs can differ slightly, because
 Chromium no longer draws them.
 
+**Since 2026-12-25 the look differs on purpose.** "Same UI" was the goal of the rewrite. The app now
+follows DataGrip's conventions instead, with more room and fewer unlabeled buttons: a neutral
+Default theme with a blue accent, flat tabs, Tables, Views and Routines folders in the tree, paging
+and row actions above the table, a filter row of its own, a tab per query result. The first
+screen follows Termius: Connections, Pinned, Recent and the folders at the left, a search that also
+opens a URL or file path, and connections as cards. Features and shortcuts are unchanged.
+
 ## Technical choices
 
 | Part | Choice | Reason |
@@ -136,7 +143,7 @@ Run the checks with `cargo test --workspace` and
 | Data folder | `Selisik Native`, beside the Electron app's `Selisik` folder |
 | Import, real data | A copy of the development profile (`app-dev.db`) imported, contents equal. It is small: 1 connection, 1 query, 2 tabs, and no passwords, folders, history or pins |
 | Import, invented data | Covers every table with the real schema, and passwords encrypted by the Electron app's own library |
-| Themes | All 3,224 color values equal what Chrome computes from the current CSS |
+| Themes | All 3,224 color values equaled what Chrome computes from the CSS. The Default theme was redrawn on 2026-12-25; the other three still match |
 | Icons | Drawn in all eight theme variants; images go to `target/look/` |
 | CI | `.github/workflows/rust.yml`, for macOS, Linux and Windows. Checked only on macOS, by hand |
 

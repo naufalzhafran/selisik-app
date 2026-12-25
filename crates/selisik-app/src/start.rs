@@ -84,7 +84,7 @@ fn add_demo(data_dir: &Path) -> Result<()> {
 }
 
 /// The connection for a file or link that the system or the command line gives.
-fn target(text: &str) -> std::result::Result<SavedConnection, String> {
+pub(crate) fn target(text: &str) -> std::result::Result<SavedConnection, String> {
     let file = |path: PathBuf| {
         let text = path.to_string_lossy().into_owned();
         if !is_sqlite_path(&text) {
@@ -186,7 +186,7 @@ impl Workspace {
             let hide: Run = Rc::new(|_, _, cx| {
                 State::update_settings(cx, |settings| settings.welcome_shown = true);
             });
-            let text = "Double click the demo database to explore app features or read the README.";
+            let text = "Click the demo database to explore app features or read the README.";
             let buttons = vec![("README", read), ("Don't show again", hide)];
             self.toast_with(Tone::Plain, text, buttons, window, cx);
             self.title_last_toast("Welcome to Selisik!");

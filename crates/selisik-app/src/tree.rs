@@ -18,10 +18,37 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Group {
+    Tables,
+    Views,
+    Routines,
+}
+
+impl Group {
+    fn of(entity: &Entity) -> Self {
+        match entity {
+            Entity::Table(table) if table.kind == TableKind::Table => Self::Tables,
+            Entity::Table(_) => Self::Views,
+            _ => Self::Routines,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Tables => "Tables",
+            Self::Views => "Views",
+            Self::Routines => "Routines",
+        }
+    }
+}
+
 /// What a line of the tree stands for.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Entity {
     Schema(String),
+    /// The tables, views or routines of a schema.
+    Group(Group, String),
     Table(Rc<Table>),
     Routine(Rc<Routine>),
     /// A column or a parameter.
@@ -32,6 +59,7 @@ impl Entity {
     pub fn name(&self) -> &str {
         match self {
             Self::Schema(name) | Self::Column(name) => name,
+            Self::Group(group, _) => group.name(),
             Self::Table(table) => &table.name,
             Self::Routine(routine) => &routine.name,
         }
@@ -46,7 +74,7 @@ impl Entity {
                 TableKind::View => Kind::View,
                 TableKind::MaterializedView => Kind::MaterializedView,
             }),
-            Self::Routine(_) | Self::Column(_) => None,
+            Self::Group(..) | Self::Routine(_) | Self::Column(_) => None,
         }
     }
 
@@ -61,7 +89,7 @@ impl Entity {
         let (schema, kind) = match self {
             Self::Table(table) => (&table.schema, table_kind_id(table.kind)),
             Self::Routine(routine) => (&routine.schema, "routine"),
-            Self::Schema(_) | Self::Column(_) => return None,
+            Self::Schema(_) | Self::Group(..) | Self::Column(_) => return None,
         };
         Some(EntityName {
             schema: schema.clone(),
@@ -74,6 +102,7 @@ impl Entity {
     fn key(&self) -> String {
         match self {
             Self::Schema(name) => format!("schema {name}"),
+            Self::Group(group, schema) => format!("group {schema} {}", group.name()),
             Self::Routine(routine) => {
                 let schema = routine.schema.as_deref().unwrap_or_default();
                 format!("routine {schema}.{} {}", routine.name, routine.id)
@@ -95,7 +124,7 @@ struct Row {
     level: usize,
     expanded: bool,
     pinned: bool,
-    /// The type of a column or a parameter.
+    /// The type of a column or a parameter, or how much is in a group.
     data_type: Option<String>,
     /// A line that says something, such as that there are no columns.
     note: bool,
@@ -111,7 +140,10 @@ pub(crate) struct Tree {
     filter: gpui_kit::Entity<InputState>,
     /// Tables, views, routines.
     shown_kinds: [bool; 3],
+    grouped: bool,
     expanded: HashSet<String>,
+    /// Groups are open unless they are in here.
+    closed: HashSet<String>,
     /// Whether the default schema was expanded already.
     started: bool,
     columns: HashMap<String, Vec<Column>>,
@@ -123,7 +155,8 @@ pub(crate) struct Tree {
 }
 
 impl Tree {
-    pub fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
+    /// `grouped` puts tables, views and routines in groups.
+    pub fn new(grouped: bool, window: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
         cx.subscribe(&filter, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -140,7 +173,9 @@ impl Tree {
             hidden_schemas: vec![],
             filter,
             shown_kinds: [true; 3],
+            grouped,
             expanded: HashSet::new(),
+            closed: HashSet::new(),
             started: false,
             columns: HashMap::new(),
             selected: None,
@@ -236,7 +271,7 @@ impl Tree {
         let mut rows = Vec::new();
         for ((_, schema), entities) in groups {
             if folders {
-                let entity = Entity::Schema(schema);
+                let entity = Entity::Schema(schema.clone());
                 let key = entity.key();
                 // A search looks everywhere.
                 let expanded = self.expanded.contains(&key) || !filter.is_empty();
@@ -253,8 +288,35 @@ impl Tree {
                     continue;
                 }
             }
+            let level = folders as usize;
+            if !self.grouped {
+                for entity in entities {
+                    self.push_rows(entity, level, &mut rows);
+                }
+                continue;
+            }
+            let mut parts: BTreeMap<Group, Vec<Entity>> = BTreeMap::new();
             for entity in entities {
-                self.push_rows(entity, folders as usize, &mut rows);
+                parts.entry(Group::of(&entity)).or_default().push(entity);
+            }
+            for (group, entities) in parts {
+                let entity = Entity::Group(group, schema.clone());
+                let key = entity.key();
+                let expanded = !self.closed.contains(&key) || !filter.is_empty();
+                rows.push(Row {
+                    entity,
+                    key,
+                    level,
+                    expanded,
+                    pinned: false,
+                    data_type: Some(entities.len().to_string()),
+                    note: false,
+                });
+                if expanded {
+                    for entity in entities {
+                        self.push_rows(entity, level + 1, &mut rows);
+                    }
+                }
             }
         }
         self.rows = Rc::new(rows);
@@ -346,6 +408,12 @@ impl Workspace {
         let Some(tree) = self.tree_mut() else {
             return;
         };
+        if let Entity::Group(..) = row.entity {
+            if !tree.closed.remove(&row.key) {
+                tree.closed.insert(row.key.clone());
+            }
+            return self.tree_changed(cx);
+        }
         if !tree.expanded.remove(&row.key) {
             tree.expanded.insert(row.key.clone());
             if let Entity::Table(table) = &row.entity {
@@ -393,7 +461,7 @@ impl Workspace {
     /// their columns would all have to be read.
     fn expand_all(&mut self, cx: &mut Context<Self>) {
         if let Some(tree) = self.tree_mut() {
-            if tree.all_expanded() {
+            if tree.collapses() {
                 tree.expanded.clear();
             } else {
                 let schemas = tree.tables.iter().filter_map(|table| table.schema.clone());
@@ -564,7 +632,7 @@ impl Workspace {
         let theme = theme(cx);
         let gray = &theme.palette.gray;
         let tree = &session.tree;
-        let mut parts = Vec::new();
+        let mut parts = vec![self.render_tree_heading(cx)];
         if !session.single_database() {
             parts.push(self.render_databases(cx));
         }
@@ -630,10 +698,8 @@ impl Workspace {
         parts.push(
             div()
                 .flex_none()
-                .px(r(0.8))
-                // Without a list of databases it begins at the title bar.
-                .when(!session.single_database(), |this| this.pt(r(0.4)))
-                .pb(r(0.8))
+                .px(r(0.7))
+                .pb(r(0.6))
                 .child(text_field(
                     "entity-filter-text",
                     &tree.filter,
@@ -661,7 +727,6 @@ impl Workspace {
         if !tree.pin_rows.is_empty() {
             parts.push(self.render_pins(cx));
         }
-        parts.push(self.render_tree_heading(cx));
         if tree.tables.is_empty() && tree.routines.is_empty() {
             let text = match (&session.database, tree.loading) {
                 (_, true) => "Loading tables...".to_string(),
@@ -701,8 +766,7 @@ impl Workspace {
         )
         .track_scroll(&tree.scroll)
         .size_full()
-        .pl(r(0.7))
-        .pr(r(0.4))
+        .px(r(0.5))
         .pb(r(0.6));
         parts.push(
             div()
@@ -758,8 +822,8 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(r(0.2))
-            .px(r(0.8))
-            .pt(r(0.8))
+            .px(r(0.7))
+            .pb(r(0.5))
             .child(
                 div()
                     .flex_1()
@@ -822,18 +886,7 @@ impl Workspace {
         let total = tree.tables.len() + tree.routines.len();
         let filtered = !tree.filter.read(cx).value().is_empty()
             || !tree.shown_kinds.iter().all(|shown| *shown);
-        let count = match filtered {
-            true => format!("{} / {total}", tree.shown),
-            false => total.to_string(),
-        };
-        let title = match session.single_database() {
-            true => {
-                let mut file = session.connection.clone();
-                file.database = session.database.clone();
-                file.short_string()
-            }
-            false => "Entities".into(),
-        };
+        let count = filtered.then(|| badge(format!("{} / {total}", tree.shown), cx));
         let hidden = tree.hidden.len() + tree.hidden_schemas.len();
         let hidden = (hidden > 0).then(|| {
             let count = if hidden > 99 {
@@ -856,7 +909,7 @@ impl Workspace {
                 }))
                 .seen()
         });
-        let all = tree.all_expanded();
+        let all = tree.collapses();
         let (glyph, name) = match all {
             true => (icons::UNFOLD_LESS, "Collapse All"),
             false => (icons::UNFOLD_MORE, "Expand All"),
@@ -887,39 +940,29 @@ impl Workspace {
             };
             self.with_menu("add-entity", button, choices, cx)
         });
-        let open = self.menu_is_open("add-entity");
         heading("", cx)
-            .h(z(29.))
+            .h(z(38.))
             .py(px(0.))
-            .pl(r(1.1))
-            .children(
-                session
-                    .single_database()
-                    .then(|| outlined_icon(icons::STORAGE).text_size(z(15.))),
-            )
             .child(
                 div()
                     .min_w(px(0.))
                     .truncate()
-                    .text_size(r(0.85))
+                    .text_size(r(0.93))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .text_color(Hsla::from(theme(cx).palette.gray.solid(12)))
+                    .child("Database"),
             )
-            .child(badge(count, cx))
+            .children(count)
             .children(hidden)
             .child(div().flex_1())
             .child(
                 div()
                     .flex()
                     .flex_none()
-                    .gap(r(0.2))
-                    .when(!open, |this| {
-                        this.invisible()
-                            .group_hover("primary-sidebar", |style| style.visible())
-                    })
-                    .child(expand)
+                    .gap(z(2.))
+                    .children(add)
                     .child(refresh)
-                    .children(add),
+                    .child(expand),
             )
             .into_any_element()
     }
@@ -934,18 +977,19 @@ impl Workspace {
         let theme = theme(cx);
         let gray = &theme.palette.gray;
         let name = row.entity.name().to_string();
-        let hover = Hsla::from(theme.btn_bg_hover);
+        let hover = Hsla::from(gray.alpha(4));
+        let group_row = matches!(row.entity, Entity::Group(..));
         let frame = div()
             .id((list, index))
             .aria_label(name.clone())
             .flex()
             .items_center()
             .w_full()
-            .h(r(1.8))
+            .h(z(28.))
             .pr(r(0.6))
-            .pl(r(row.level as f32 * 0.9))
-            .rounded(z(4.))
-            .text_size(r(1.))
+            .pl(z(4. + row.level as f32 * 16.))
+            .rounded(z(6.))
+            .text_size(r(0.95))
             .text_color(Hsla::from(theme.sidebar_fg));
         let menu = {
             let entity = row.entity.clone();
@@ -957,16 +1001,19 @@ impl Workspace {
         if let Entity::Column(_) = &row.entity {
             let muted = Hsla::from(gray.solid(10));
             return frame
-                .pl(r(row.level as f32 * 0.9 + 1.8))
-                .text_size(r(0.88))
+                .pl(z(25. + row.level as f32 * 16.))
+                .gap(z(8.))
                 .when(row.note, |this| this.text_color(muted))
-                .child(div().flex_1().min_w(px(0.)).truncate().child(name))
+                .when(!row.note, |this| {
+                    this.child(icon(icons::VIEW_COLUMN).text_size(z(14.)).text_color(muted))
+                })
+                .child(div().min_w(px(0.)).truncate().child(name))
                 .children(row.data_type.clone().map(|data_type| {
                     div()
                         .flex_none()
                         .max_w(relative(0.5))
                         .truncate()
-                        .text_size(r(0.75))
+                        .text_size(r(0.85))
                         .text_color(muted)
                         .child(data_type)
                 }))
@@ -1022,7 +1069,7 @@ impl Workspace {
                 .seen()
         };
         let group = SharedString::from(format!("{list}-row-{index}"));
-        let schema = matches!(row.entity, Entity::Schema(_));
+        let schema = group_row || matches!(row.entity, Entity::Schema(_));
         let pin = (!schema).then(|| {
             let entity = row.entity.clone();
             let (path, label) = match row.pinned {
@@ -1066,15 +1113,30 @@ impl Workspace {
         frame
             .group(group.clone())
             .hover(move |style| style.bg(hover))
-            .when(active || selected, |this| {
-                this.bg(Hsla::from(gray.solid(5)))
+            // The open table stands out most.
+            .when(active, |this| {
+                this.bg(Hsla::from(theme.palette.primary.alpha(5)))
+            })
+            .when(selected && !active, |this| {
+                this.bg(Hsla::from(gray.alpha(5)))
             })
             .child(toggle)
             .child(entity_icon(&row.entity, cx))
-            .child(div().flex_1().min_w(px(0.)).truncate().child(name))
+            .child(div().min_w(px(0.)).truncate().child(name))
+            .children(row.data_type.clone().map(|count| {
+                div()
+                    .flex_none()
+                    .ml(z(8.))
+                    .text_size(r(0.85))
+                    .text_color(Hsla::from(gray.solid(10)))
+                    .child(count)
+            }))
+            .child(div().flex_1())
             .children(pin)
             .on_click(click)
-            .on_mouse_down(MouseButton::Right, menu)
+            .when(!group_row, |this| {
+                this.on_mouse_down(MouseButton::Right, menu)
+            })
             .when(list == "pin", |this| {
                 this.on_drag(dragged, |pin, _, _, cx| cx.new(|_| pin.clone()))
                     .on_drop(cx.listener(move |this, pin: &DraggedPin, window, cx| {
@@ -1086,15 +1148,13 @@ impl Workspace {
 }
 
 impl Tree {
-    fn all_expanded(&self) -> bool {
+    /// Whether the button closes everything, because there is nothing to open.
+    fn collapses(&self) -> bool {
         let mut schemas = self
             .rows
             .iter()
             .filter(|row| matches!(row.entity, Entity::Schema(_)));
-        match schemas.clone().next() {
-            Some(_) => schemas.all(|row| row.expanded),
-            None => self.rows.iter().any(|row| row.expanded),
-        }
+        schemas.all(|row| row.expanded)
     }
 }
 
@@ -1118,26 +1178,27 @@ impl Render for DraggedPin {
 pub(crate) fn heading(title: &'static str, cx: &App) -> Div {
     let title = (!title.is_empty()).then(|| {
         div()
-            .text_size(r(0.8))
-            .font_weight(FontWeight::BOLD)
-            .child(title.to_uppercase())
+            .text_size(r(0.93))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(title)
     });
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(r(0.4))
-        .pl(r(0.8))
+        .pl(r(0.9))
         .pr(r(0.6))
         .py(r(0.4))
-        .text_color(Hsla::from(theme(cx).palette.gray.solid(11)))
+        .text_color(Hsla::from(theme(cx).palette.gray.solid(12)))
         .children(title)
 }
 
 pub(crate) fn entity_icon(entity: &Entity, cx: &App) -> Div {
     let theme = theme(cx);
     let (glyph, color) = match entity {
-        Entity::Schema(_) => (icons::FOLDER, theme.icon_schema_fg),
+        Entity::Schema(_) => (icons::SCHEMA, theme.icon_schema_fg),
+        Entity::Group(..) => (icons::FOLDER, theme.icon_schema_fg),
         Entity::Table(table) => table_icon(table_kind_id(table.kind), theme),
         Entity::Routine(routine) => {
             let color = match routine.kind {
@@ -1154,6 +1215,6 @@ pub(crate) fn entity_icon(entity: &Entity, cx: &App) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .w(r(1.4))
-        .child(icon(glyph).text_size(z(12.)).text_color(Hsla::from(color)))
+        .w(z(23.))
+        .child(icon(glyph).text_size(z(15.)).text_color(Hsla::from(color)))
 }

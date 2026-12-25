@@ -236,12 +236,6 @@ impl Workspace {
     }
 
     /// Adds a menu to a button, below it.
-    pub(crate) fn menu_is_open(&self, id: &str) -> bool {
-        self.menu.as_ref().is_some_and(
-            |menu| matches!(&menu.place, MenuPlace::Button(button) if button.as_ref() == id),
-        )
-    }
-
     pub(crate) fn with_menu(
         &self,
         id: impl Into<SharedString>,

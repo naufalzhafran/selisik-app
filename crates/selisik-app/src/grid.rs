@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 // In the pixels of the design, which grow with the zoom level.
 const ROW: f32 = 30.;
-const HEADER: f32 = 32.;
+const HEADER: f32 = 34.;
 const NUMBERS: f32 = 38.;
 const PADDING: f32 = 0.8 * 14.;
 
@@ -422,6 +422,11 @@ impl Grid {
         self.add_rows(self.sheet.copies(&rows), cx);
     }
 
+    /// Whether a cell or a row is selected.
+    pub fn has_selection(&self) -> bool {
+        !self.areas.is_empty()
+    }
+
     pub fn delete_rows(&mut self, cx: &mut Context<Self>) {
         let (rows, _) = self.selection();
         if !self.insertable {
@@ -633,9 +638,9 @@ impl Grid {
         let shown = self.columns.iter().find(|shown| shown.index == column);
         let marked = shown.is_some_and(|shown| shown.mark != Mark::None);
         // Next to the name: the sort button, the type and the key icon.
-        let mut header = measure(info.name.clone(), &bold, 10.8) + 38.;
+        let mut header = measure(info.name.clone(), &bold, 12.) + 40.;
         if self.types && !info.data_type.is_empty() {
-            header += measure(info.data_type.clone(), &font, 9.72) + 6.;
+            header += measure(info.data_type.clone(), &font, 11.) + 6.;
         }
         if marked {
             header += 20.;
@@ -1266,7 +1271,7 @@ impl Grid {
                 };
                 let mark = match column.mark {
                     Mark::None => None,
-                    Mark::Primary => Some((icons::VPN_KEY, theme.palette.blue.solid(11))),
+                    Mark::Primary => Some((icons::VPN_KEY, theme.palette.yellow.solid(11))),
                     Mark::Foreign => Some((icons::VPN_KEY, theme.palette.primary.solid(9))),
                     Mark::Generated => Some((icons::BOLT, theme.palette.gray.alpha(8))),
                 };
@@ -1276,7 +1281,7 @@ impl Grid {
                     let (glyph, color) = match sort {
                         Some((_, Direction::Asc)) => (icons::ARROW_DROP_UP, theme.table_fg),
                         Some((_, Direction::Desc)) => (icons::ARROW_DROP_DOWN, theme.table_fg),
-                        None => (icons::ARROW_DROP_UP, theme.btn_icon_fg),
+                        None => (icons::UNFOLD_MORE, theme.palette.gray.solid(8)),
                     };
                     let color = if selected { fg } else { color };
                     div()
@@ -1292,7 +1297,7 @@ impl Grid {
                         .hover(move |style| style.bg(hover))
                         .cursor_pointer()
                         .text_color(Hsla::from(color))
-                        .child(icon(glyph).text_size(z(18.)))
+                        .child(icon(glyph).text_size(z(if sort.is_some() { 18. } else { 13. })))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
@@ -1370,7 +1375,7 @@ impl Grid {
                                 div()
                                     .min_w(px(0.))
                                     .truncate()
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .child(name),
                             )
                             .when(self.types, |this| {
@@ -1378,7 +1383,7 @@ impl Grid {
                                     div()
                                         .flex_none()
                                         .ml(z(6.))
-                                        .text_size(z(9.72))
+                                        .text_size(z(11.))
                                         .when(!selected, |this| this.text_color(muted))
                                         .child(info.data_type.clone()),
                                 )
@@ -1431,7 +1436,7 @@ impl Grid {
             .left_0()
             .w(z(NUMBERS))
             .h_full()
-            .bg(Hsla::from(theme.table_bg))
+            .bg(Hsla::from(theme.palette.gray.solid(2)))
             .border_r_1()
             .border_color(line)
             .cursor_pointer()
@@ -1457,7 +1462,8 @@ impl Grid {
             .overflow_hidden()
             .border_b_1()
             .border_color(line)
-            .text_size(z(10.8))
+            .bg(Hsla::from(theme.palette.gray.solid(2)))
+            .text_size(z(12.))
             .children(cells)
             .child(corner)
             .into_any_element()

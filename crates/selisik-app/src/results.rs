@@ -733,7 +733,7 @@ impl Workspace {
                 query.selected + 1
             );
             if count > 1 {
-                text += " Other results are in the selector above.";
+                text += " Other results are in the tabs above.";
             }
             message("query-info", Tone::Info, icons::INFO, &text, cx)
         } else if let Some(info) = &query.info {
@@ -767,47 +767,66 @@ impl Workspace {
         let label = |index: usize, result: &QueryResult| {
             format!("Result {}: {}", index + 1, rows_text(result.row_count))
         };
-        let title = if count > 1 {
-            let labels = query.results.iter().enumerate();
-            let labels: Vec<_> = labels.map(|(index, result)| label(index, result)).collect();
-            let now = labels.get(selected).cloned().unwrap_or_default();
-            let choices = move |_: &Self, _: &mut Window, _: &mut Context<Self>| {
-                let items = labels.iter().enumerate().map(|(index, label)| {
-                    Item::new(
-                        label.clone(),
-                        move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                            this.choose_result(index, window, cx);
-                        },
-                    )
-                    .checked(index == selected)
-                });
-                items.collect()
+        let line = Hsla::from(theme.palette.primary.solid(9));
+        let tabs = query.results.iter().enumerate().map(|(index, result)| {
+            let active = index == selected;
+            let name = match count {
+                1 => "Result".to_string(),
+                _ => format!("Result {}", index + 1),
             };
-            let select = self.select("result-select", now, choices, cx);
+            let hover = Hsla::from(theme.palette.gray.alpha(4));
             div()
-                .w(r(13.))
-                .when(pending > 0, |this| this.opacity(0.5))
-                .child(select)
-                .into_any_element()
-        } else {
-            div()
+                .id(("result-tab", index))
+                .role(Role::Tab)
+                .aria_label(label(index, result))
+                .aria_selected(active)
+                .relative()
                 .flex()
+                .flex_none()
                 .items_center()
-                .gap(r(0.4))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icon(icons::TABLE_ROWS).text_size(z(16.)))
-                .child("Result")
-                .into_any_element()
-        };
+                .gap(z(6.))
+                .h_full()
+                .px(z(12.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .child(name)
+                .child(
+                    div()
+                        .text_size(r(0.85))
+                        .text_color(Hsla::from(theme.palette.gray.solid(10)))
+                        .child(grouped(result.row_count)),
+                )
+                .when(active, |this| {
+                    let mark = div().absolute().left_0().right_0().bottom_0().h(z(3.));
+                    this.child(mark.bg(line))
+                })
+                .when(count > 1, |this| {
+                    this.tooltip(tooltip(rows_text(result.row_count)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.choose_result(index, window, cx);
+                        }))
+                })
+                .seen()
+        });
+        let tabs: Vec<_> = tabs.collect();
+        let title = div()
+            .id("result-tabs")
+            .flex()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .overflow_x_scroll()
+            .when(pending > 0, |this| this.opacity(0.5))
+            .children(tabs);
         let edits = (pending > 0).then(|| {
-            let reset = tool(button("result-reset", "Reset", ButtonKind::Flat, cx))
+            let reset = tool(button("result-reset", "Discard", ButtonKind::Flat, cx))
                 .on_click(cx.listener(|this, _, window, cx| this.discard_result(window, cx)))
                 .seen();
             let label = if query.applying { "Applying" } else { "Apply" };
             let apply = tool(button("result-apply", label, ButtonKind::Primary, cx))
                 .rounded_r_none()
                 .gap(r(0.3))
-                .child(badge(pending.to_string(), cx))
+                .child(primary_badge(pending.to_string(), cx))
                 .on_click(cx.listener(|this, _, window, cx| this.apply_result(window, cx)))
                 .seen();
             let more = tool(button("result-apply-menu", "", ButtonKind::Primary, cx))
@@ -843,14 +862,13 @@ impl Workspace {
             let hint = problem.unwrap_or("Edit table data directly from query results");
             let (label, kind) = match query.editing {
                 true => ("Stop Editing", ButtonKind::Primary),
-                false => ("Edit Data", ButtonKind::Flat),
+                false => ("Edit Data", ButtonKind::Plain),
             };
             let edit = match query.editing {
-                true => button("result-edit", label, kind, cx),
-                false => icon_text_button("result-edit", icons::EDIT, label, kind, cx),
+                true => tool(button("result-edit", label, kind, cx)),
+                false => toolbar_text_button("result-edit", outlined_icon(icons::EDIT), label, cx),
             };
-            tool(edit)
-                .when(problem.is_some(), |this| this.opacity(0.4))
+            edit.when(problem.is_some(), |this| this.opacity(0.4))
                 .tooltip(tooltip(hint))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_editing(window, cx)))
                 .seen()
@@ -859,8 +877,9 @@ impl Workspace {
             .results
             .get(selected)
             .is_some_and(|result| !result.data.fields.is_empty());
-        let download = tool(button("result-download", "Download", ButtonKind::Flat, cx))
-            .child(icon(icons::ARROW_DROP_DOWN).text_size(z(16.)));
+        let download =
+            toolbar_text_button("result-download", icon(icons::SAVE_ALT), "Download", cx)
+                .child(icon(icons::ARROW_DROP_DOWN).text_size(z(16.)));
         let items = move |_: &Self, _: &mut Window, _: &mut Context<Self>| {
             let file = |label: &'static str, format: Format| {
                 Item::new(
@@ -906,11 +925,12 @@ impl Workspace {
             .items_center()
             .justify_between()
             .gap(r(0.5))
-            .min_h(z(37.))
-            .pl(r(1.))
-            .pr(r(0.8))
-            .text_size(r(0.78))
-            .bg(Hsla::from(theme.background))
+            .h(z(38.))
+            .pr(z(8.))
+            .text_size(r(0.9))
+            .border_b_1()
+            .border_color(Hsla::from(theme.palette.gray.alpha(5)))
+            .bg(Hsla::from(theme.sidebar_bg))
             .child(title)
             .child(
                 div()
@@ -956,11 +976,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let _ = &cx;
-        // `name` is for screen readers, where the icon says nothing.
-        let named = |id: &'static str, glyph: char, name: String, text: String, hint: String| {
+        let item = |id: &'static str, glyph: char, text: String, hint: String| {
             div()
                 .id(id)
-                .aria_label(name)
+                .aria_label(text.clone())
                 .flex()
                 .flex_none()
                 .items_center()
@@ -971,9 +990,6 @@ impl Workspace {
                 .child(text)
                 .tooltip(tooltip(hint))
                 .seen()
-        };
-        let item = |id: &'static str, glyph: char, text: String, hint: String| {
-            named(id, glyph, text.clone(), text, hint)
         };
         if let Some(running) = &query.running {
             let time = running.started.elapsed();
@@ -990,32 +1006,29 @@ impl Workspace {
             return shown.into_iter().collect();
         }
         let mut items = Vec::new();
-        match query.results.get(query.selected) {
-            Some(result) => {
-                let (shown, all) = (result.data.rows.len() as u64, result.row_count);
-                if !result.data.fields.is_empty() {
-                    let found = query.order.len() as u64;
-                    let text = if shown < all {
-                        format!("{} / {} rows", grouped(shown), grouped(all))
-                    } else if found < shown {
-                        format!("{} / {} rows", grouped(found), grouped(shown))
-                    } else {
-                        format!("{} {}", grouped(all), if all == 1 { "row" } else { "rows" })
-                    };
-                    let hint = match shown < all {
-                        true => format!("Only the first {} rows are shown", grouped(shown)),
-                        false => format!("{} Records", grouped(all)),
-                    };
-                    let short = text.trim_end_matches(" rows").trim_end_matches(" row");
-                    let short = short.to_string();
-                    items.push(named("status-rows", icons::LIST_ALT, text, short, hint));
-                }
-                let count = result.affected_rows.unwrap_or(0);
-                let text = format!("{} affected", grouped(count));
-                let hint = format!("{} Rows Affected", grouped(count));
+        if let Some(result) = query.results.get(query.selected) {
+            let (shown, all) = (result.data.rows.len() as u64, result.row_count);
+            if !result.data.fields.is_empty() {
+                let found = query.order.len() as u64;
+                let text = if shown < all {
+                    format!("{} / {} rows", grouped(shown), grouped(all))
+                } else if found < shown {
+                    format!("{} / {} rows", grouped(found), grouped(shown))
+                } else {
+                    format!("{} {}", grouped(all), if all == 1 { "row" } else { "rows" })
+                };
+                let hint = match shown < all {
+                    true => format!("Only the first {} rows are shown", grouped(shown)),
+                    false => format!("{} Records", grouped(all)),
+                };
+                items.push(item("status-rows", icons::LIST_ALT, text, hint));
+            }
+            let count = result.affected_rows.unwrap_or(0);
+            let text = format!("{} affected", grouped(count));
+            let hint = format!("{} Rows Affected", grouped(count));
+            if count > 0 || result.data.fields.is_empty() {
                 items.push(item("status-affected", icons::CLEAR_ALL, text, hint));
             }
-            None => items.push(div().child("No Data").into_any_element()),
         }
         if let Some(took) = query.took {
             let text = short_duration(took);
