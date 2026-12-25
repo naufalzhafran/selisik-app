@@ -1,16 +1,15 @@
 //! Finds tables, queries, connections and databases by typing.
 
 use crate::Workspace;
-use crate::session::Section;
-use crate::tabs::table_icon;
+use crate::tabs::{Page, table_icon};
 use crate::text::fuzzy;
 use crate::tree::{Entity as Entry, entity_icon};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use selisik_core::connection::SavedConnection;
-use selisik_core::library::{Folder, FolderKind};
-use selisik_core::tab::{QueryItem, Tab, TabKind};
+use selisik_core::library::Folder;
+use selisik_core::tab::{Tab, TabKind};
 use selisik_db::Table;
 use selisik_ui::controls::*;
 use selisik_ui::{icons, theme};
@@ -19,10 +18,11 @@ use std::rc::Rc;
 #[derive(Clone)]
 enum Target {
     Table(Rc<Table>),
-    Query(QueryItem),
     Connection(Box<SavedConnection>),
     Database(String),
-    /// A closed tab.
+    /// An open query.
+    Query(i64),
+    /// A closed table or query.
     Closed(Box<Tab>),
 }
 
@@ -60,7 +60,6 @@ impl Workspace {
             return;
         };
         let database = &crate::State::get(cx).database;
-        let query_folders = database.folders(FolderKind::Queries).unwrap_or_default();
         let closed = session.connection.id.map(|id| database.closed_tabs(id, 10));
         let closed = closed.and_then(Result::ok).unwrap_or_default();
 
@@ -71,9 +70,11 @@ impl Workspace {
             },
             target: Target::Table(table.clone()),
         });
-        let queries = session.queries.iter().map(|query| Candidate {
-            text: folder_path(&query_folders, query.folder_id, &query.title),
-            target: Target::Query(query.clone()),
+        let queries = session.tabs.list.iter();
+        let queries = queries.filter(|tab| Page::of(tab.kind) == Page::Queries);
+        let queries = queries.map(|tab| Candidate {
+            text: tab.title.clone(),
+            target: Target::Query(tab.id),
         });
         let others = self.library.connections.iter();
         let connections = others
@@ -161,13 +162,7 @@ impl Workspace {
     }
 
     /// Opens the selected result. `other` opens the structure of a table.
-    pub(crate) fn search_open(
-        &mut self,
-        other: bool,
-        in_background: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn search_open(&mut self, other: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(search) = &self.quick_search else {
             return;
         };
@@ -175,18 +170,11 @@ impl Workspace {
             return;
         };
         let target = candidate.target.clone();
-        if in_background {
-            // For tables only. The search stays open.
-            if let Target::Table(table) = target {
-                self.open_table(&table, other, true, window, cx);
-            }
-            return;
-        }
         self.quick_search = None;
         self.focus.focus(window, cx);
         match target {
-            Target::Table(table) => self.open_table(&table, other, false, window, cx),
-            Target::Query(query) => self.open_saved(Section::Queries, &query, window, cx),
+            Target::Table(table) => self.open_table(&table, other, window, cx),
+            Target::Query(id) => self.go_to_tab(id, window, cx),
             Target::Connection(connection) => self.switch_connection(*connection, window, cx),
             Target::Database(name) => self.change_database(name, window, cx),
             Target::Closed(tab) => {
@@ -194,7 +182,7 @@ impl Workspace {
                     position: 0.,
                     ..*tab
                 };
-                self.open_tab(tab, false, window, cx);
+                self.open_tab(tab, window, cx);
             }
         }
         cx.notify();
@@ -241,12 +229,9 @@ impl Workspace {
                             Target::Connection(_) => (icons::POWER, theme.panel_fg),
                             Target::Database(_) => (icons::STORAGE, theme.panel_fg),
                             Target::Closed(tab) => match tab.kind {
-                                TabKind::Table => {
+                                TabKind::Table | TabKind::TableProperties => {
                                     let kind = tab.entity_kind.as_deref();
                                     table_icon(kind.unwrap_or("table"), theme)
-                                }
-                                TabKind::TableProperties => {
-                                    (icons::CONSTRUCTION, theme.icon_table_fg)
                                 }
                                 _ => (icons::CODE, theme.icon_query_fg),
                             },
@@ -286,7 +271,7 @@ impl Workspace {
                         if let Some(search) = &mut this.quick_search {
                             search.selected = index;
                         }
-                        this.search_open(event.modifiers().secondary(cx), false, window, cx);
+                        this.search_open(event.modifiers().secondary(cx), window, cx);
                     }))
                     .seen()
             })
@@ -318,11 +303,9 @@ impl Workspace {
         } else {
             "Ctrl"
         };
-        let hints: [(&str, Vec<&str>, bool); 4] = [
+        let hints: [(&str, Vec<&str>, bool); 2] = [
             ("Open", vec!["Enter"], false),
-            ("Alt Open", vec![modifier, "Enter"], true),
-            ("Open In Background", vec!["Right Arrow"], true),
-            ("Alt In Background", vec![modifier, "Right Arrow"], true),
+            ("Open Columns", vec![modifier, "Enter"], true),
         ];
         let help = (!has_text).then(|| {
             let rows = hints.map(|(name, keys, tables)| {
@@ -349,23 +332,13 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::SelectUp, _, cx| this.search_move(false, cx)))
             .on_action(cx.listener(|this, _: &crate::SelectDown, _, cx| this.search_move(true, cx)))
             .on_action(cx.listener(|this, _: &crate::QuickSearchOpen, window, cx| {
-                this.search_open(false, false, window, cx);
+                this.search_open(false, window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &crate::QuickSearchAltOpen, window, cx| {
-                    this.search_open(true, false, window, cx);
+                    this.search_open(true, window, cx);
                 }),
             )
-            .on_action(
-                cx.listener(|this, _: &crate::QuickSearchOpenInBackground, window, cx| {
-                    this.search_open(false, true, window, cx);
-                }),
-            )
-            .on_action(cx.listener(
-                |this, _: &crate::QuickSearchAltOpenInBackground, window, cx| {
-                    this.search_open(true, true, window, cx);
-                },
-            ))
             .absolute()
             .inset_0()
             .occlude()

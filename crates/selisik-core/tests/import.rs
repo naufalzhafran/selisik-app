@@ -292,6 +292,20 @@ fn the_old_folder_is_never_changed() {
 }
 
 #[test]
+fn imports_within_one_folder() {
+    let folders = Folders::new();
+    let old = folders.old.path();
+    fs::write(old.join("user.config.ini"), "[security]\nlockMode = pin").unwrap();
+    let before = files(old);
+    let report = import::run(old, old).unwrap();
+    assert!(item(&report, "Passwords").imported > 0);
+    let after = files(old);
+    assert!(before.iter().all(|file| after.contains(file)));
+    let database = Database::open(old).unwrap();
+    assert_eq!(database.connections().unwrap().len(), 5);
+}
+
+#[test]
 fn copies_hand_written_files() {
     let folders = Folders::new();
     let old = folders.old.path();

@@ -6,10 +6,9 @@ use crate::formatter::FormatterForm;
 use crate::import_connections::ConnectionImport;
 use crate::lock::PinForm;
 use crate::picture::PictureForm;
-use crate::query::{ParamsForm, SaveQuery};
+use crate::query::ParamsForm;
 use crate::table::ColumnsForm;
 use crate::value_editor::ValueEditor;
-use crate::versions::Versions;
 use crate::{State, Workspace};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -175,10 +174,7 @@ pub(crate) enum Dialog {
     Value(ValueEditor),
     /// The values of placeholders in a query.
     Params(ParamsForm),
-    SaveQuery(SaveQuery),
     Formatter(FormatterForm),
-    /// The edit history of a saved query.
-    Versions(Versions),
     Appearance,
     /// The keyboard shortcuts, and a search for them.
     Shortcuts(Entity<InputState>),
@@ -196,7 +192,6 @@ pub(crate) enum Dialog {
 pub(crate) struct Toast {
     id: u64,
     tone: Tone,
-    title: Option<&'static str>,
     text: SharedString,
     buttons: Vec<(&'static str, Run)>,
 }
@@ -423,17 +418,6 @@ impl Workspace {
         self.toast_with(tone, text, vec![], window, cx);
     }
 
-    /// Puts a title with the logo above the text of the newest notification.
-    pub(crate) fn title_last_toast(&mut self, title: &'static str) {
-        if let Some(toast) = self.toasts.last_mut() {
-            toast.title = Some(title);
-        }
-    }
-
-    pub(crate) fn close_titled_toasts(&mut self) {
-        self.toasts.retain(|toast| toast.title.is_none());
-    }
-
     /// Shows a notification. One with buttons stays until it is closed.
     pub(crate) fn toast_with(
         &mut self,
@@ -451,7 +435,6 @@ impl Workspace {
         self.toasts.push(Toast {
             id,
             tone,
-            title: None,
             text: text.into(),
             buttons,
         });
@@ -527,7 +510,6 @@ impl Workspace {
             Dialog::AddDatabase(form) => Some(&form.name),
             Dialog::Save(form) => Some(&form.name),
             Dialog::Columns(form) => Some(&form.filter),
-            Dialog::SaveQuery(form) => Some(&form.title),
             Dialog::Params(form) => form.inputs.first().map(|(_, input)| input),
             _ => None,
         };
@@ -613,9 +595,7 @@ impl Workspace {
             Some(Dialog::Columns(_)) => self.apply_columns(window, cx),
             Some(Dialog::Value(_)) => self.apply_value(true, window, cx),
             Some(Dialog::Params(_)) => self.submit_params(window, cx),
-            Some(Dialog::SaveQuery(_)) => self.submit_query(window, cx),
             Some(Dialog::Formatter(_)) => self.apply_formatter(window, cx),
-            Some(Dialog::Versions(_)) => self.ask_restore(window, cx),
             Some(Dialog::Export(_)) => self.submit_export(window, cx),
             Some(Dialog::Picture(_)) => self.save_picture(window, cx),
             Some(Dialog::Lost(_)) => {
@@ -729,7 +709,7 @@ impl Workspace {
                 .enumerate()
                 .map(|(index, (name, run))| {
                     let run = run.clone();
-                    let kind = match index + 1 == toast.buttons.len() && toast.title.is_none() {
+                    let kind = match index + 1 == toast.buttons.len() {
                         true => ButtonKind::Primary,
                         false => ButtonKind::Flat,
                     };
@@ -743,10 +723,7 @@ impl Workspace {
                 });
             div()
                 .id(("toast", id))
-                .aria_label(match toast.title {
-                    Some(title) => format!("{title} {}", toast.text).into(),
-                    None => toast.text.clone(),
-                })
+                .aria_label(toast.text.clone())
                 .occlude()
                 .relative()
                 .max_w(z(360.))
@@ -756,17 +733,6 @@ impl Workspace {
                 .bg(Hsla::from(theme.notif_bg))
                 .text_color(Hsla::from(color))
                 .shadow_lg()
-                .children(toast.title.map(|title| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(r(0.5))
-                        .mb(r(0.35))
-                        .text_size(r(1.25))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(img(icons::LOGO).size(r(1.5)))
-                        .child(title)
-                }))
                 .child(toast.text.clone())
                 .when(!toast.buttons.is_empty(), |this| {
                     let row = div().flex().justify_end().gap(r(0.4)).mt(r(0.8));
@@ -891,7 +857,7 @@ impl Workspace {
                     ("Save Connection".into(), true, body, vec![cancel(cx), save])
                 }
                 Dialog::Move(target, folder) => {
-                    let options = self.folder_options(target.kind(), target.folder());
+                    let options = self.folder_options(target.folder());
                     let rows = options.into_iter().map(|(id, name, depth)| {
                         let selected = *folder == id;
                         div()
@@ -964,12 +930,6 @@ impl Workspace {
                     self.render_params(form, window, cx),
                     vec![cancel(cx), accept("Run".into(), ButtonKind::Primary, cx)],
                 ),
-                Dialog::SaveQuery(form) => (
-                    "Saved Query Name".into(),
-                    true,
-                    self.render_save_query(form, window, cx),
-                    vec![cancel(cx), accept("Save".into(), ButtonKind::Primary, cx)],
-                ),
                 Dialog::Formatter(form) => {
                     let mut footer = vec![cancel(cx)];
                     footer.extend(self.formatter_buttons(form, cx));
@@ -977,12 +937,6 @@ impl Workspace {
                     let body = vec![self.render_formatter(form, cx)];
                     ("Super Formatter".into(), true, body, footer)
                 }
-                Dialog::Versions(form) => (
-                    "Query Edit History".into(),
-                    true,
-                    vec![self.render_versions(form, cx)],
-                    self.version_buttons(form, cx),
-                ),
                 Dialog::Export(form) => {
                     let (title, body) = self.render_export_form(form, window, cx);
                     let many = icon_text_button(
@@ -1069,7 +1023,7 @@ impl Workspace {
                 .seen()
         });
         let width = match dialog {
-            Dialog::Formatter(_) | Dialog::Versions(_) => 960.,
+            Dialog::Formatter(_) => 960.,
             Dialog::Appearance => 706.,
             Dialog::Export(_) => 600.,
             _ if wide => 504.,

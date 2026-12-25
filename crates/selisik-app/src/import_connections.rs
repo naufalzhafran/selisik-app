@@ -8,7 +8,6 @@ use gpui_kit::*;
 use selisik_core::connection_files::{
     ConnectionFolder, ImportStats, read_connection_directory, read_connection_files,
 };
-use selisik_core::library::FolderKind;
 use selisik_ui::controls::*;
 use selisik_ui::icons;
 use std::path::PathBuf;
@@ -272,13 +271,11 @@ impl Workspace {
                     }))
                     .seen(),
             );
-        let options = self.folder_options(FolderKind::Connections, None);
+        let options = self.folder_options(None);
         let parent = options.iter().find(|(id, ..)| *id == form.parent);
         let parent = parent.map_or("No folder".into(), |(_, name, _)| name.clone());
         let folders = |this: &Self, _: &mut Window, _: &mut Context<Self>| {
-            let options = this
-                .folder_options(FolderKind::Connections, None)
-                .into_iter();
+            let options = this.folder_options(None).into_iter();
             let items = options.map(|(id, name, depth)| {
                 let name = format!("{}{name}", "   ".repeat(depth.saturating_sub(1)));
                 Item::new(name, move |this: &mut Self, _, cx| {

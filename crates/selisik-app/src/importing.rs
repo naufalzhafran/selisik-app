@@ -304,7 +304,7 @@ impl Workspace {
             entity: Some(table.name.clone()),
             ..Tab::new(TabKind::ImportTable, format!("Import: {}", table.name))
         };
-        self.open_tab(tab, false, window, cx);
+        self.open_tab(tab, window, cx);
     }
 
     /// Guesses the format of a file once it is there.
@@ -366,7 +366,7 @@ impl Workspace {
                         partitioned: false,
                         is_partition: false,
                     };
-                    self.open_table(&table, false, false, window, cx);
+                    self.open_table(&table, false, window, cx);
                 }
             }
             _ => match &tab.import {

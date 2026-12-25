@@ -13,7 +13,7 @@ fn main() {
     // A chosen data folder is for tests and development.
     let old_dir = match std::env::var_os(paths::DATA_DIR_VARIABLE) {
         Some(_) => None,
-        None => paths::electron_data_dir(),
+        None => Some(data_dir.clone()),
     };
     let state = match State::load(data_dir, old_dir) {
         Ok(state) => state,

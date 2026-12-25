@@ -231,7 +231,7 @@ impl TableTab {
                         Ok(page) if page > 0 && Some(page) != now => {
                             this.go_to_page(page, window, cx);
                         }
-                        _ => this.show_page(window, cx),
+                        _ => this.show_page_number(window, cx),
                     }
                 }
             }),
@@ -313,7 +313,10 @@ impl TableTab {
 impl Workspace {
     pub(crate) fn active_table(&self) -> Option<&TableTab> {
         let session = self.session.as_ref()?;
-        session.tables.get(&session.tabs.current()?.id)
+        // Its structure may be shown instead.
+        let tab = session.tabs.current()?;
+        let tab = Some(tab).filter(|tab| tab.kind == TabKind::Table)?;
+        session.tables.get(&tab.id)
     }
 
     /// The cells of the active tab, of a table or of a result.
@@ -327,8 +330,8 @@ impl Workspace {
     }
 
     fn active_table_mut(&mut self) -> Option<&mut TableTab> {
-        let session = self.session.as_mut()?;
-        session.tables.get_mut(&session.tabs.current()?.id)
+        let id = self.active_id()?;
+        self.table_mut(id)
     }
 
     fn active_id(&self) -> Option<i64> {
@@ -356,15 +359,12 @@ impl Workspace {
         let Some(session) = &mut self.session else {
             return;
         };
-        let active = session.tabs.active;
-        let Some(tab) = session.tabs.list.get_mut(active) else {
+        let Some(tab) = session.tabs.current() else {
             return;
         };
         if tab.kind != TabKind::Table || session.tables.contains_key(&tab.id) {
             return;
         }
-        // Edits are not kept when the app closes.
-        tab.unsaved_changes = false;
         let (id, redis) = (tab.id, session.connection.kind == ConnectionKind::Redis);
         let table = TableTab::new(tab, window, cx);
         let filter = table.filter.clone();
@@ -377,6 +377,8 @@ impl Workspace {
             input.set_placeholder(placeholder, window, cx);
         });
         session.tables.insert(id, table);
+        // Edits are not kept when the app closes.
+        self.mark_unsaved(id, cx);
         self.show_filter(id, &filter, window, cx);
         self.load_rows(id, true, window, cx);
     }
@@ -595,7 +597,7 @@ impl Workspace {
             grid.fit_new(window);
         });
         self.update_tab(id, window, cx);
-        self.show_page(window, cx);
+        self.show_page_number(window, cx);
         self.show_foreign_rows(window, cx);
         if lost && let Some(error) = error {
             self.check_driver::<()>(Err(error), window, cx);
@@ -635,10 +637,13 @@ impl Workspace {
             Filter::Sql(_) => "custom".into(),
         };
         let filters = filter::to_json(&table.filter);
+        self.mark_unsaved(id, cx);
+        let Some(session) = &mut self.session else {
+            return;
+        };
         let Some(tab) = session.tabs.list.iter_mut().find(|tab| tab.id == id) else {
             return;
         };
-        tab.unsaved_changes = false;
         if tab.title_scope.as_ref() != Some(&scope) || tab.filters != filters {
             tab.title_scope = Some(scope);
             tab.filters = filters;
@@ -648,7 +653,7 @@ impl Workspace {
         }
     }
 
-    fn show_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_page_number(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(table) = self.active_table() {
             let page = table.page.to_string();
             table.page_input.update(cx, |input, cx| {
@@ -926,7 +931,7 @@ impl Workspace {
                 if let Some(table) = this.table_mut(id) {
                     table.page = page.max(1);
                 }
-                this.show_page(window, cx);
+                this.show_page_number(window, cx);
                 this.load_rows(id, false, window, cx);
             }
         };
@@ -1173,13 +1178,10 @@ impl Workspace {
             }
             GridEvent::Selected => self.show_foreign_rows(window, cx),
             GridEvent::Edited => {
-                let pending = grid.read(cx).sheet.pending() > 0;
-                if let Some(tab) = session.tabs.list.iter_mut().find(|tab| tab.id == id) {
-                    tab.unsaved_changes = pending;
-                }
                 if let Some(table) = session.tables.get_mut(&id) {
                     table.error = None;
                 }
+                self.mark_unsaved(id, cx);
             }
             GridEvent::Layout => self.save_layout(id, window, cx),
             GridEvent::OpenKey(row, column) => {
@@ -1235,12 +1237,12 @@ impl Workspace {
             filters: filter::to_json(&Filter::Conditions(conditions.clone())),
             ..Tab::new(TabKind::Table, target.name.clone())
         };
-        self.open_tab(tab, false, window, cx);
+        self.open_tab(tab, window, cx);
         // It may be open already, with another filter.
         if self.active_table().is_some() {
             self.filter_by(conditions, window, cx);
         } else if let Some(tabs) = self.session.as_mut().map(|session| &mut session.tabs)
-            && let Some(tab) = tabs.list.get_mut(tabs.active)
+            && let Some(tab) = tabs.current_mut()
         {
             tab.filters = filter::to_json(&Filter::Conditions(conditions));
         }
@@ -1768,11 +1770,6 @@ impl Workspace {
                     cx,
                 )))
         });
-        let structure =
-            toolbar_text_button("table-structure", icon(icons::VIEW_COLUMN), "Structure", cx)
-                .tooltip(tooltip("Columns, indexes and relations"))
-                .on_click(cx.listener(|this, _, window, cx| this.open_structure(window, cx)))
-                .seen();
         let filtered = !filter::is_empty(&table.filter);
         let is_table = table.is_table;
         let more = toolbar_button("table-more", icon(icons::MORE_HORIZ), "More", "More", cx);
@@ -1822,7 +1819,13 @@ impl Workspace {
                     .text_size(r(0.9))
                     .border_b_1()
                     .border_color(line)
-                    .child(self.render_pages(table, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .h_full()
+                            .children(self.view_pills(cx)),
+                    )
                     .child(toolbar_line(cx))
                     .child(refresh)
                     .child(add)
@@ -1838,7 +1841,6 @@ impl Workspace {
                             .child(edits)
                     }))
                     .child(div().flex_1())
-                    .child(structure)
                     .child(self.with_menu("table-more", more, items, cx)),
             )
             .child(
@@ -1852,19 +1854,6 @@ impl Workspace {
                     .child(self.render_filter(table, window, cx)),
             )
             .into_any_element()
-    }
-
-    fn open_structure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs().and_then(|tabs| tabs.current()) else {
-            return;
-        };
-        let tab = Tab {
-            schema: tab.schema.clone(),
-            entity: tab.entity.clone(),
-            entity_kind: tab.entity_kind.clone(),
-            ..Tab::new(TabKind::TableProperties, tab.title.clone())
-        };
-        self.open_tab(tab, false, window, cx);
     }
 
     /// Opens a query that reads what the tab shows.
@@ -2244,12 +2233,12 @@ impl Workspace {
                 field_frame(false, cx)
                     .id("page-number")
                     .w(z(44.))
-                    .h(z(24.))
+                    .h(z(21.))
                     .mx(z(6.))
                     .overflow_hidden()
                     .child(
                         bare_input(&table.page_input)
-                            .h(z(22.))
+                            .h(z(19.))
                             .px(z(4.))
                             .py(px(0.))
                             .text_align(TextAlign::Center),
@@ -2322,7 +2311,9 @@ impl Workspace {
                 .tooltip(tooltip(error))
                 .seen()
         });
-        error.into_iter().chain(updated).collect()
+        let mut items: Vec<_> = error.into_iter().chain(updated).collect();
+        items.push(self.render_pages(table, cx));
+        items
     }
 
     /// Whether the last read or save of the active table failed, or if it has

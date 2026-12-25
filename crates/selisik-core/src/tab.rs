@@ -107,8 +107,11 @@ impl Tab {
     }
 
     /// Whether both show the same thing, so that only one should be open.
+    /// The rows and the structure of a table are two views of one tab.
     pub fn same_content(&self, other: &Self) -> bool {
-        self.kind == other.kind
+        let views = [TabKind::Table, TabKind::TableProperties];
+        let both = views.contains(&self.kind) && views.contains(&other.kind);
+        (both || self.kind == other.kind)
             && match self.kind {
                 TabKind::Table
                 | TabKind::TableProperties
@@ -120,11 +123,22 @@ impl Tab {
                     (self.saved_query_id.is_some() && self.saved_query_id == other.saved_query_id)
                         || (self.history_id.is_some() && self.history_id == other.history_id)
                 }
-                TabKind::Backup | TabKind::Restore | TabKind::ImportExport | TabKind::Settings => {
-                    true
-                }
-                TabKind::Shell | TabKind::TableBuilder => false,
+                TabKind::Backup
+                | TabKind::Restore
+                | TabKind::ImportExport
+                | TabKind::Settings
+                | TabKind::TableBuilder => true,
+                TabKind::Shell => false,
             }
+    }
+
+    /// Changes to another view of the same thing.
+    pub fn show_as(&mut self, kind: TabKind) {
+        if self.kind != kind {
+            self.kind = kind;
+            // So that it is written, although it did not move.
+            self.position = 0.;
+        }
     }
 
     fn from_row(row: &Row) -> rusqlite::Result<Self> {
@@ -191,7 +205,7 @@ impl Database {
                :entity_kind, :filters, :context,
                iif(:active, strftime('%Y-%m-%d %H:%M:%f', 'now'), NULL)
              ) ON CONFLICT (id) DO UPDATE SET
-               title = excluded.title, title_scope = excluded.title_scope,
+               kind = excluded.kind, title = excluded.title, title_scope = excluded.title_scope,
                position = excluded.position, active = excluded.active,
                saved_query_id = excluded.saved_query_id, history_id = excluded.history_id,
                unsaved_changes = excluded.unsaved_changes, unsaved_text = excluded.unsaved_text,
@@ -355,6 +369,11 @@ mod tests {
         let closed = database.closed_tabs(connection, 9).unwrap();
         assert_eq!(closed, [table.clone(), query]);
         assert_eq!(database.save_tab(connection, &table).unwrap(), table.id);
+        assert_eq!(database.tabs(connection).unwrap(), [table.clone()]);
+
+        // Another view of the table is kept as well.
+        table.show_as(TabKind::TableProperties);
+        database.save_tab(connection, &table).unwrap();
         assert_eq!(database.tabs(connection).unwrap(), [table]);
     }
 
@@ -382,6 +401,10 @@ mod tests {
         };
         assert!(table("a").same_content(&table("a")));
         assert!(!table("a").same_content(&table("b")));
+        let mut structure = table("a");
+        structure.kind = TabKind::TableProperties;
+        assert!(table("a").same_content(&structure));
+        assert!(!table("b").same_content(&structure));
         let query = Tab::new(TabKind::Query, "Query #1");
         assert!(!query.same_content(&query));
     }

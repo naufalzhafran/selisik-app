@@ -3,7 +3,7 @@
 # The packager can do this too, but it downloads a script that drives Finder.
 set -euo pipefail
 cd "$(dirname "$0")/../../target/packages"
-name="Selisik Native"
+name="Selisik"
 version=$(plutil -extract CFBundleShortVersionString raw "$name.app/Contents/Info.plist")
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT

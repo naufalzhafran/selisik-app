@@ -768,12 +768,20 @@ impl Workspace {
             entity,
             ..Tab::new(TabKind::ErDiagram, title)
         };
-        self.open_tab(tab, false, window, cx);
+        self.open_tab(tab, window, cx);
+    }
+
+    /// The tab that shows a diagram: one of its own, or that of a table.
+    fn diagram_tab(&self) -> Option<&Tab> {
+        let tab = self.tabs()?.current()?;
+        let own = tab.kind == TabKind::ErDiagram;
+        let shown = own || self.shown_structure().is_some_and(|s| s.diagram);
+        shown.then_some(tab)
     }
 
     pub(crate) fn active_diagram(&self) -> Option<(i64, &DiagramTab)> {
         let session = self.session.as_ref()?;
-        let id = session.tabs.current()?.id;
+        let id = self.diagram_tab()?.id;
         Some((id, session.diagrams.get(&id)?))
     }
 
@@ -785,11 +793,7 @@ impl Workspace {
         let Some(session) = &self.session else {
             return;
         };
-        let Some(tab) = session
-            .tabs
-            .current()
-            .filter(|tab| tab.kind == TabKind::ErDiagram)
-        else {
+        let Some(tab) = self.diagram_tab() else {
             return;
         };
         let id = tab.id;

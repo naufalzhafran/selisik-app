@@ -11,10 +11,10 @@ use selisik_core::connection::ConnectionKind;
 use selisik_core::library::EntityName;
 use selisik_core::settings::SortOrder;
 use selisik_core::tab::TabKind;
-use selisik_db::{Column, Element as Kind, Routine, RoutineKind, Table, TableKind, TableRef};
+use selisik_db::{Element as Kind, Routine, RoutineKind, Table, TableKind, TableRef};
 use selisik_ui::controls::*;
 use selisik_ui::{icons, theme};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -51,14 +51,14 @@ pub(crate) enum Entity {
     Group(Group, String),
     Table(Rc<Table>),
     Routine(Rc<Routine>),
-    /// A column or a parameter.
-    Column(String),
+    /// A parameter of a routine.
+    Parameter(String),
 }
 
 impl Entity {
     pub fn name(&self) -> &str {
         match self {
-            Self::Schema(name) | Self::Column(name) => name,
+            Self::Schema(name) | Self::Parameter(name) => name,
             Self::Group(group, _) => group.name(),
             Self::Table(table) => &table.name,
             Self::Routine(routine) => &routine.name,
@@ -74,7 +74,7 @@ impl Entity {
                 TableKind::View => Kind::View,
                 TableKind::MaterializedView => Kind::MaterializedView,
             }),
-            Self::Group(..) | Self::Routine(_) | Self::Column(_) => None,
+            Self::Group(..) | Self::Routine(_) | Self::Parameter(_) => None,
         }
     }
 
@@ -89,7 +89,7 @@ impl Entity {
         let (schema, kind) = match self {
             Self::Table(table) => (&table.schema, table_kind_id(table.kind)),
             Self::Routine(routine) => (&routine.schema, "routine"),
-            Self::Schema(_) | Self::Group(..) | Self::Column(_) => return None,
+            Self::Schema(_) | Self::Group(..) | Self::Parameter(_) => return None,
         };
         Some(EntityName {
             schema: schema.clone(),
@@ -98,7 +98,7 @@ impl Entity {
         })
     }
 
-    /// Different for each line, except for columns.
+    /// Different for each line, except for parameters.
     fn key(&self) -> String {
         match self {
             Self::Schema(name) => format!("schema {name}"),
@@ -111,7 +111,7 @@ impl Entity {
                 let schema = table.schema.as_deref().unwrap_or_default();
                 format!("table {schema}.{}", table.name)
             }
-            Self::Column(name) => name.clone(),
+            Self::Parameter(name) => name.clone(),
         }
     }
 }
@@ -124,10 +124,8 @@ struct Row {
     level: usize,
     expanded: bool,
     pinned: bool,
-    /// The type of a column or a parameter, or how much is in a group.
+    /// The type of a parameter, or how much is in a group.
     data_type: Option<String>,
-    /// A line that says something, such as that there are no columns.
-    note: bool,
 }
 
 pub(crate) struct Tree {
@@ -146,7 +144,6 @@ pub(crate) struct Tree {
     closed: HashSet<String>,
     /// Whether the default schema was expanded already.
     started: bool,
-    columns: HashMap<String, Vec<Column>>,
     selected: Option<String>,
     rows: Rc<Vec<Row>>,
     pin_rows: Vec<Row>,
@@ -177,7 +174,6 @@ impl Tree {
             expanded: HashSet::new(),
             closed: HashSet::new(),
             started: false,
-            columns: HashMap::new(),
             selected: None,
             rows: Rc::new(vec![]),
             pin_rows: vec![],
@@ -190,7 +186,6 @@ impl Tree {
     pub fn clear(&mut self) {
         self.tables.clear();
         self.routines.clear();
-        self.columns.clear();
         self.expanded.clear();
         self.started = false;
         self.selected = None;
@@ -282,7 +277,6 @@ impl Tree {
                     expanded,
                     pinned: false,
                     data_type: None,
-                    note: false,
                 });
                 if !expanded {
                     continue;
@@ -310,7 +304,6 @@ impl Tree {
                     expanded,
                     pinned: false,
                     data_type: Some(entities.len().to_string()),
-                    note: false,
                 });
                 if expanded {
                     for entity in entities {
@@ -335,17 +328,8 @@ impl Tree {
         let pinned = entity
             .stored()
             .is_some_and(|name| self.pins.contains(&name));
-        let details: Vec<(String, Option<String>)> = match &entity {
-            _ if !expanded => vec![],
-            Entity::Table(_) => match self.columns.get(&key) {
-                Some(columns) if columns.is_empty() => vec![("No Columns".into(), None)],
-                Some(columns) => columns
-                    .iter()
-                    .map(|column| (column.name.clone(), Some(column.data_type.clone())))
-                    .collect(),
-                None => vec![("Loading columns...".into(), None)],
-            },
-            Entity::Routine(routine) => routine_details(routine),
+        let details = match &entity {
+            Entity::Routine(routine) if expanded => routine_details(routine),
             _ => vec![],
         };
         rows.push(Row {
@@ -355,39 +339,29 @@ impl Tree {
             expanded,
             pinned,
             data_type: None,
-            note: false,
         });
         rows.extend(details.into_iter().map(|(name, data_type)| Row {
-            note: data_type.is_none(),
-            entity: Entity::Column(name),
+            entity: Entity::Parameter(name),
             key: key.clone(),
             level: level + 1,
             expanded: false,
             pinned: false,
-            data_type,
+            data_type: Some(data_type),
         }));
     }
 }
 
-fn routine_details(routine: &Routine) -> Vec<(String, Option<String>)> {
+fn routine_details(routine: &Routine) -> Vec<(String, String)> {
     let sized = |data_type: &str, length: Option<u64>| match length {
         Some(length) => format!("{data_type}({length})"),
         None => data_type.into(),
     };
     let params = routine.params.iter().flatten();
     let mut details: Vec<_> = params
-        .map(|param| {
-            (
-                param.name.clone(),
-                Some(sized(&param.data_type, param.length)),
-            )
-        })
+        .map(|param| (param.name.clone(), sized(&param.data_type, param.length)))
         .collect();
     if let Some(data_type) = &routine.return_type {
-        details.push((
-            "RETURN".into(),
-            Some(sized(data_type, routine.return_length)),
-        ));
+        details.push(("RETURN".into(), sized(data_type, routine.return_length)));
     }
     details
 }
@@ -404,7 +378,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn toggle_row(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_row(&mut self, row: &Row, cx: &mut Context<Self>) {
         let Some(tree) = self.tree_mut() else {
             return;
         };
@@ -416,54 +390,20 @@ impl Workspace {
         }
         if !tree.expanded.remove(&row.key) {
             tree.expanded.insert(row.key.clone());
-            if let Entity::Table(table) = &row.entity {
-                self.load_columns(table.clone(), window, cx);
-            }
         }
         self.tree_changed(cx);
     }
 
-    fn load_columns(&mut self, table: Rc<Table>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else {
-            return;
-        };
-        let driver = session.driver.clone();
-        let name = table.table_ref();
-        let key = Entity::Table(table).key();
-        let work = async move { driver.list_columns(Some(&name)).await };
-        let done = move |this: &mut Self, result, window: &mut Window, cx: &mut Context<Self>| {
-            let columns = this.check_driver(result, window, cx).unwrap_or_default();
-            if let Some(tree) = this.tree_mut() {
-                tree.columns.insert(key, columns);
-            }
-            this.tree_changed(cx);
-        };
-        self.run_in_session(work, done, window, cx);
-    }
-
-    /// Reads the columns that are visible again, after a change.
-    pub(crate) fn load_expanded_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tree) = self.tree_mut() else {
-            return;
-        };
-        let tables = tree.tables.iter().filter(|table| {
-            let key = Entity::Table((*table).clone()).key();
-            tree.expanded.contains(&key)
-        });
-        let tables: Vec<_> = tables.cloned().collect();
-        tree.columns.clear();
-        for table in tables {
-            self.load_columns(table, window, cx);
-        }
-    }
-
-    /// Opens all schemas, or closes everything. Tables stay closed, because
-    /// their columns would all have to be read.
+    /// Opens all schemas and folders, or closes everything.
     fn expand_all(&mut self, cx: &mut Context<Self>) {
         if let Some(tree) = self.tree_mut() {
             if tree.collapses() {
                 tree.expanded.clear();
+                let folders = tree.rows.iter();
+                let folders = folders.filter(|row| matches!(row.entity, Entity::Group(..)));
+                tree.closed.extend(folders.map(|row| row.key.clone()));
             } else {
+                tree.closed.clear();
                 let schemas = tree.tables.iter().filter_map(|table| table.schema.clone());
                 let keys: Vec<_> = schemas.map(|name| Entity::Schema(name).key()).collect();
                 tree.expanded.extend(keys);
@@ -998,15 +938,12 @@ impl Workspace {
                 this.open_context_menu(event.position, items, cx);
             })
         };
-        if let Entity::Column(_) = &row.entity {
+        if let Entity::Parameter(_) = &row.entity {
             let muted = Hsla::from(gray.solid(10));
             return frame
                 .pl(z(25. + row.level as f32 * 16.))
                 .gap(z(8.))
-                .when(row.note, |this| this.text_color(muted))
-                .when(!row.note, |this| {
-                    this.child(icon(icons::VIEW_COLUMN).text_size(z(14.)).text_color(muted))
-                })
+                .child(icon(icons::VIEW_COLUMN).text_size(z(14.)).text_color(muted))
                 .child(div().min_w(px(0.)).truncate().child(name))
                 .children(row.data_type.clone().map(|data_type| {
                     div()
@@ -1017,10 +954,8 @@ impl Workspace {
                         .text_color(muted)
                         .child(data_type)
                 }))
-                .when(!row.note, |this| {
-                    this.hover(move |style| style.bg(hover))
-                        .on_mouse_down(MouseButton::Right, menu)
-                })
+                .hover(move |style| style.bg(hover))
+                .on_mouse_down(MouseButton::Right, menu)
                 .seen();
         }
 
@@ -1031,12 +966,21 @@ impl Workspace {
                 matches!(&row.entity, Entity::Table(table)
                 if tab.entity.as_ref() == Some(&table.name) && tab.schema == table.schema)
             });
+        // A table that is not shown may have edits.
+        let edited = self.tabs().is_some_and(|tabs| {
+            let mut tabs = tabs.list.iter().filter(|tab| tab.unsaved_changes);
+            tabs.any(|tab| {
+                matches!(&row.entity, Entity::Table(table)
+                if tab.entity.as_ref() == Some(&table.name) && tab.schema == table.schema)
+            })
+        });
         let selected = self
             .session
             .as_ref()
             .is_some_and(|session| session.tree.selected.as_ref() == Some(&row.key));
         let opens = match &row.entity {
             Entity::Routine(routine) => !routine_details(routine).is_empty(),
+            Entity::Table(_) => false,
             _ => true,
         };
         let chevron = if row.expanded {
@@ -1044,29 +988,29 @@ impl Workspace {
         } else {
             icons::KEYBOARD_ARROW_RIGHT
         };
-        let toggle = {
+        // Keeps its place, so that all icons are in line.
+        let toggle = div().flex_none().w(z(20.8)).h_full();
+        let toggle = if opens {
             let row = row.clone();
-            div()
+            toggle
                 .id((list, index * 4 + 1_000_001))
                 .aria_label(format!("Expand {name}"))
                 .flex()
-                .flex_none()
                 .items_center()
-                .w(z(20.8))
-                .h_full()
                 .cursor_pointer()
-                .when(opens, |this| {
-                    this.child(
-                        icon(chevron)
-                            .text_size(z(18.))
-                            .text_color(Hsla::from(gray.solid(10))),
-                    )
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .child(
+                    icon(chevron)
+                        .text_size(z(18.))
+                        .text_color(Hsla::from(gray.solid(10))),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_row(&row, window, cx);
+                    this.toggle_row(&row, cx);
                 }))
                 .seen()
+                .into_any_element()
+        } else {
+            toggle.into_any_element()
         };
         let group = SharedString::from(format!("{list}-row-{index}"));
         let schema = group_row || matches!(row.entity, Entity::Schema(_));
@@ -1094,16 +1038,20 @@ impl Workspace {
             let row = row.clone();
             cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if schema {
-                    this.toggle_row(&row, window, cx);
+                    this.toggle_row(&row, cx);
                     return;
                 }
                 if let Some(tree) = this.tree_mut() {
                     tree.selected = Some(row.key.clone());
                 }
-                if event.click_count() > 1
+                if event.click_count() == 1
                     && let Entity::Table(table) = &row.entity
                 {
-                    this.open_table(table, false, false, window, cx);
+                    // The columns of one table after the other can be looked at.
+                    match this.shown_structure().map(|structure| structure.diagram) {
+                        Some(true) => this.open_table_diagram(table, window, cx),
+                        shown => this.open_table(table, shown.is_some(), window, cx),
+                    }
                 }
                 cx.notify();
             })
@@ -1132,6 +1080,12 @@ impl Workspace {
                     .child(count)
             }))
             .child(div().flex_1())
+            .children(edited.then(|| {
+                icon(icons::FIBER_MANUAL_RECORD)
+                    .id((list, index * 4 + 1_000_003))
+                    .text_size(z(10.))
+                    .tooltip(tooltip("Unsaved Changes"))
+            }))
             .children(pin)
             .on_click(click)
             .when(!group_row, |this| {
@@ -1150,11 +1104,11 @@ impl Workspace {
 impl Tree {
     /// Whether the button closes everything, because there is nothing to open.
     fn collapses(&self) -> bool {
-        let mut schemas = self
+        let mut folders = self
             .rows
             .iter()
-            .filter(|row| matches!(row.entity, Entity::Schema(_)));
-        schemas.all(|row| row.expanded)
+            .filter(|row| matches!(row.entity, Entity::Schema(_) | Entity::Group(..)));
+        folders.all(|row| row.expanded)
     }
 }
 
@@ -1209,7 +1163,7 @@ pub(crate) fn entity_icon(entity: &Entity, cx: &App) -> Div {
             };
             (icons::FUNCTIONS, color)
         }
-        Entity::Column(_) => (icons::GRID_ON, theme.icon_table_fg),
+        Entity::Parameter(_) => (icons::GRID_ON, theme.icon_table_fg),
     };
     div()
         .flex()

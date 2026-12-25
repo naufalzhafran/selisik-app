@@ -46,7 +46,6 @@ mod text;
 mod tools;
 mod tree;
 mod value_editor;
-mod versions;
 mod viewer;
 mod vim;
 mod workspace;

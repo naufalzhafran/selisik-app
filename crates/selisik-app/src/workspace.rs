@@ -10,6 +10,7 @@ use crate::overlay::{Dialog, Item, OpenMenu, Toast};
 use crate::quick_search::Search;
 use crate::session::Session;
 use crate::state::LibraryVersion;
+use crate::tabs::{Page, Tabs};
 use crate::*;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -55,7 +56,6 @@ pub struct Workspace {
     /// The exports that go on in the background.
     pub(crate) exports: Vec<Running>,
     pub(crate) next_toast: u64,
-    pub(crate) tab_scroll: ScrollHandle,
     /// The sidebar whose edge is being dragged.
     resizing: Option<Side>,
     close_confirmed: bool,
@@ -85,7 +85,6 @@ impl Workspace {
                 this.load_library(window, cx);
                 if this.session.is_some() {
                     this.load_queries(window, cx);
-                    this.refresh_saved(window, cx);
                 }
             }),
             cx.on_app_quit(|this, cx| {
@@ -131,7 +130,6 @@ impl Workspace {
             toasts: vec![],
             exports: vec![],
             next_toast: 0,
-            tab_scroll: ScrollHandle::new(),
             resizing: None,
             close_confirmed: false,
             _subscriptions: subscriptions,
@@ -153,7 +151,10 @@ impl Workspace {
         self.write_texts(cx);
         let lost = self.session.as_ref().is_some_and(|session| {
             session.connection.id.is_none()
-                && session.tabs.list.iter().any(|tab| tab.unsaved_changes)
+                && session
+                    .query_tabs
+                    .values()
+                    .any(|query| query.shell.is_none() && !query.text.trim().is_empty())
         });
         // Edits in tables are never kept.
         let tabs = self.session.iter().flat_map(|session| &session.tabs.list);
@@ -409,13 +410,6 @@ impl Workspace {
                     this.connection_button_menu()
                 };
                 let chooser = self.with_menu("connection-menu", chooser, items, cx);
-                let new = match kind {
-                    ConnectionKind::Redis => "New Shell",
-                    _ => "New Query",
-                };
-                let new = toolbar_text_button("new-query", icon(icons::ADD), new, cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
-                    .seen();
                 let shortcuts = State::get(cx).config.shortcuts(
                     "general.openQuickSearch",
                     selisik_core::keybindings::Os::CURRENT,
@@ -447,7 +441,7 @@ impl Workspace {
                     .child(icon(icons::SEARCH).text_size(z(16.)))
                     .child(div().flex_1().min_w(px(0.)).truncate().child("Search"))
                     .children(keys)
-                    .tooltip(tooltip("Search tables, views and saved queries"))
+                    .tooltip(tooltip("Search tables, views and queries"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_quick_search(window, cx);
                     }))
@@ -463,12 +457,13 @@ impl Workspace {
                     .flex()
                     .flex_1()
                     .min_w(px(0.))
+                    .h_full()
                     .items_center()
                     .gap(z(4.))
                     .pr(z(6.))
                     .child(chooser)
                     .child(toolbar_line(cx))
-                    .child(new)
+                    .child(self.render_pages_switch(cx))
                     .child(div().flex_1())
                     .child(search)
                     .child(div().w(z(4.)))
@@ -593,6 +588,7 @@ impl Workspace {
     fn render_core(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme(cx);
         let settings = State::get(cx).settings().clone();
+        let page = self.tabs().map_or(Page::Tables, |tabs| tabs.page);
         let left = settings.primary_sidebar_open.then(|| {
             div()
                 .group("primary-sidebar")
@@ -610,11 +606,11 @@ impl Workspace {
                         .flex_col()
                         .flex_1()
                         .min_h(px(0.))
-                        .children(self.render_tree(window, cx)),
+                        .children(match page {
+                            Page::Tables => self.render_tree(window, cx),
+                            Page::Queries => self.render_queries(cx),
+                        }),
                 )
-                .when(!settings.minimal_mode, |this| {
-                    this.children(self.render_sections(cx))
-                })
         });
         let left_edge = left.is_some().then(|| self.resizer(Side::Primary, cx));
         let right = settings.secondary_sidebar_open.then(|| {
@@ -656,7 +652,6 @@ impl Workspace {
                     .flex_1()
                     .min_w(px(0.))
                     .h_full()
-                    .child(self.render_tabs(cx))
                     .child(
                         div()
                             .flex_1()
@@ -853,13 +848,6 @@ impl Render for Workspace {
             true => self.render_core(window, cx),
             false => self.render_start(window, cx),
         };
-        macro_rules! switch_tab {
-            ($root:expr, $($action:ident => $index:expr),*) => {
-                $root$(.on_action(cx.listener(|this, _: &$action, window, cx| {
-                    this.go_to_tab($index, window, cx);
-                })))*
-            };
-        }
         let root = div()
             .id("workspace")
             .key_context("Workspace")
@@ -893,7 +881,7 @@ impl Render for Workspace {
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 // Closes the window if there is nothing else to close.
-                if this.tabs().is_some_and(|tabs| !tabs.list.is_empty()) {
+                if this.tabs().and_then(Tabs::current).is_some() {
                     this.close_active_tab(false, window, cx);
                 } else if this.may_close(window, cx) {
                     window.remove_window();
@@ -905,6 +893,12 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
                 .on_action(cx.listener(|this, _: &ForceCloseTab, window, cx| {
                     this.close_active_tab(true, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowTables, window, cx| {
+                    this.show_page(Page::Tables, window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowQueries, window, cx| {
+                    this.show_page(Page::Queries, window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &NextTab, window, cx| {
                     this.next_tab(1, window, cx);
@@ -955,9 +949,6 @@ impl Render for Workspace {
                         ))
                     },
                 )
-                .on_action(cx.listener(|this, _: &ImportQueries, window, cx| {
-                    this.ask_import_queries(window, cx);
-                }))
                 .on_action(|_: &ResetEditorFontSize, _, cx| {
                     State::update_settings(cx, |settings| settings.editor_font_size = 14);
                 })
@@ -1018,7 +1009,7 @@ impl Render for Workspace {
                     },
                 ))
             });
-            let root = root.when(self.active_builder().is_some(), |root| {
+            root.when(self.active_builder().is_some(), |root| {
                 root.on_action(cx.listener(|this, _: &AddRow, window, cx| {
                     this.add_builder_row(window, cx);
                 }))
@@ -1030,11 +1021,7 @@ impl Render for Workspace {
                         this.new_table_to_sql(window, cx);
                     },
                 ))
-            });
-            switch_tab!(root,
-                SwitchTab1 => 0, SwitchTab2 => 1, SwitchTab3 => 2,
-                SwitchTab4 => 3, SwitchTab5 => 4, SwitchTab6 => 5,
-                SwitchTab7 => 6, SwitchTab8 => 7, SwitchTab9 => 8)
+            })
         });
         let root = root.when(crate::lock::is_locked(cx), |root| {
             root.on_action(cx.listener(|this, _: &UpdatePin, window, cx| {

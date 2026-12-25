@@ -147,7 +147,6 @@ impl Workspace {
             return items;
         }
         items.push(act("Find & Replace", input::Replace).shortcut(fixed("⌘F", "Ctrl+F")));
-        let saved = query.saved.is_some();
         let sql = self
             .session
             .as_ref()
@@ -175,12 +174,6 @@ impl Workspace {
                     this.open_formatter(window, cx);
                 }),
             ]);
-        }
-        if saved {
-            items.push(Item::separator());
-            items.push(Item::new("View Edit History", |this, window, cx| {
-                this.open_versions(window, cx);
-            }));
         }
         items
     }

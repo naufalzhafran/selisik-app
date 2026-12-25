@@ -39,7 +39,6 @@ gpui_kit::actions!(
         HideApp,
         HideOthers,
         ImportConnections,
-        ImportQueries,
         IncreaseEditorFontSize,
         KeyboardShortcuts,
         LastPage,
@@ -60,9 +59,7 @@ gpui_kit::actions!(
         UpdatePin,
         QuickSearch,
         QuickSearchAltOpen,
-        QuickSearchAltOpenInBackground,
         QuickSearchOpen,
-        QuickSearchOpenInBackground,
         Quit,
         Reconnect,
         Refresh,
@@ -84,15 +81,8 @@ gpui_kit::actions!(
         ShowAll,
         ShowUserConfig,
         SwitchPane,
-        SwitchTab1,
-        SwitchTab2,
-        SwitchTab3,
-        SwitchTab4,
-        SwitchTab5,
-        SwitchTab6,
-        SwitchTab7,
-        SwitchTab8,
-        SwitchTab9,
+        ShowTables,
+        ShowQueries,
         ToggleComment,
         ToggleFullScreen,
         TogglePrimarySidebar,
@@ -140,10 +130,9 @@ pub(crate) fn menus(cx: &App) -> Vec<(&'static str, Vec<Entry>)> {
     }
     let mut file = vec![
         entry("New Window", NewWindow),
-        entry("New Tab", NewTab),
-        entry("Close Tab", CloseTab),
+        entry("New Query", NewTab),
+        entry("Close", CloseTab),
         Separator,
-        entry("Import Saved Queries", ImportQueries),
         entry("Import Saved Connections", ImportConnections),
         entry("Quick Search", QuickSearch),
         entry("Reconnect", Reconnect),
@@ -175,6 +164,9 @@ pub(crate) fn menus(cx: &App) -> Vec<(&'static str, Vec<Entry>)> {
         entry("Increase Editor Font Size", IncreaseEditorFontSize),
         entry("Decrease Editor Font Size", DecreaseEditorFontSize),
         Separator,
+        entry("Table", ShowTables),
+        entry("Query", ShowQueries),
+        Separator,
         entry("Toggle Primary Sidebar", TogglePrimarySidebar),
         entry("Toggle Secondary Sidebar", ToggleSecondarySidebar),
         Separator,
@@ -186,7 +178,7 @@ pub(crate) fn menus(cx: &App) -> Vec<(&'static str, Vec<Entry>)> {
             settings.privacy_mode,
         ),
         Checked(
-            "Confirm Before Closing Unsaved Tabs",
+            "Confirm Before Closing With Unsaved Changes",
             Box::new(ConfirmUnsavedTabs),
             !settings.dont_confirm_window_close,
         ),
@@ -345,23 +337,14 @@ pub(crate) fn init(cx: &mut App) {
         "tab.nextTab" => NextTab in WINDOW,
         "tab.previousTab" => PreviousTab in WINDOW,
         "tab.reopenLastClosedTab" => ReopenTab in WINDOW,
-        "tab.switchTab1" => SwitchTab1 in WINDOW,
-        "tab.switchTab2" => SwitchTab2 in WINDOW,
-        "tab.switchTab3" => SwitchTab3 in WINDOW,
-        "tab.switchTab4" => SwitchTab4 in WINDOW,
-        "tab.switchTab5" => SwitchTab5 in WINDOW,
-        "tab.switchTab6" => SwitchTab6 in WINDOW,
-        "tab.switchTab7" => SwitchTab7 in WINDOW,
-        "tab.switchTab8" => SwitchTab8 in WINDOW,
-        "tab.switchTab9" => SwitchTab9 in WINDOW,
+        "tab.switchTab1" => ShowTables in WINDOW,
+        "tab.switchTab2" => ShowQueries in WINDOW,
         "quickSearch.focusSearch" => QuickSearch in WINDOW,
         "quickSearch.close" => Cancel in SEARCH,
         "quickSearch.selectUp" => SelectUp in SEARCH,
         "quickSearch.selectDown" => SelectDown in SEARCH,
         "quickSearch.open" => QuickSearchOpen in SEARCH,
         "quickSearch.altOpen" => QuickSearchAltOpen in SEARCH,
-        "quickSearch.openInBackground" => QuickSearchOpenInBackground in SEARCH,
-        "quickSearch.altOpenInBackground" => QuickSearchAltOpenInBackground in SEARCH,
     }
     configured! {
         "queryEditor.selectEditor" => SelectEditor in QUERY,
@@ -399,7 +382,6 @@ pub(crate) fn init(cx: &mut App) {
     fixed! {
         "secondary-shift-n" => NewWindow, None;
         "secondary-t" => NewTab, Some(WINDOW);
-        "secondary-i" => ImportQueries, Some(WINDOW);
         "shift-secondary-q" => Disconnect, Some(WINDOW);
         "secondary-0" => ZoomReset, None;
         "secondary-=" => ZoomIn, None;

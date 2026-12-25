@@ -6,18 +6,13 @@ use std::path::{Path, PathBuf};
 /// Overrides the data folder, for development and tests.
 pub const DATA_DIR_VARIABLE: &str = "SELISIK_DATA_DIR";
 
-/// Where this app keeps its files. Separate from the Electron app's folder, so
-/// both can be used until the switch.
+/// Where this app keeps its files. The Electron app used the same folder for
+/// its `app.db` and `.key`, which are only read.
 pub fn data_dir() -> Option<PathBuf> {
     match env::var_os(DATA_DIR_VARIABLE) {
         Some(dir) => Some(dir.into()),
-        None => Some(app_data()?.join("Selisik Native")),
+        None => Some(app_data()?.join("Selisik")),
     }
-}
-
-/// The Electron app's folder, which holds `app.db` and `.key`.
-pub fn electron_data_dir() -> Option<PathBuf> {
-    Some(app_data()?.join("Selisik"))
 }
 
 /// Settings an administrator applies to every user of the computer.

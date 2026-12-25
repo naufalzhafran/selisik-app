@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn every_default_shortcut_is_valid() {
         let config = Config::parse("", "");
-        assert_eq!(config.actions().count(), 55);
+        assert_eq!(config.actions().count(), 46);
         for action in config.actions() {
             let written = config.one_or_more(&format!("keybindings.{action}")).len();
             assert_eq!(

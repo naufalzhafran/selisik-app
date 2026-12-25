@@ -5,13 +5,13 @@ use crate::grid::{Grid, GridEvent, Widths};
 use crate::overlay::{Dialog, Item, Run};
 use crate::shell::Shell;
 use crate::table::{keys, plural};
+use crate::tabs::Tabs;
 use crate::vim::Mappings;
 use crate::{State, Workspace};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use selisik_core::connection::ConnectionKind;
-use selisik_core::query::SavedQuery;
 use selisik_core::settings::Keymap;
 use selisik_core::tab::{Tab, TabKind};
 use selisik_db::edit::ResultColumn;
@@ -58,7 +58,6 @@ pub(crate) struct QueryTab {
     pub text: String,
     /// Whether the text is not written to the disk yet.
     dirty: bool,
-    pub saved: Option<SavedQuery>,
     statements: Vec<Range<usize>>,
 
     pub grid: Entity<Grid>,
@@ -101,15 +100,6 @@ pub(crate) struct ParamsForm {
     key: TabId,
     script: Script,
     pub inputs: Vec<(String, Entity<InputState>)>,
-    pub error: Option<String>,
-}
-
-pub(crate) struct SaveQuery {
-    key: TabId,
-    pub title: Entity<InputState>,
-    pub folder: Option<i64>,
-    /// Whether to close the tab after saving.
-    close: bool,
     pub error: Option<String>,
 }
 
@@ -169,14 +159,6 @@ impl QueryTab {
     pub fn pending(&self, cx: &App) -> usize {
         self.grid.read(cx).sheet.pending()
     }
-
-    fn unsaved(&self) -> bool {
-        match (&self.shell, &self.saved) {
-            (Some(_), _) => false,
-            (_, None) => !self.text.trim().is_empty(),
-            (_, Some(saved)) => saved.text.trim() != self.text.trim(),
-        }
-    }
 }
 
 impl Workspace {
@@ -217,8 +199,7 @@ impl Workspace {
         let Some(session) = &mut self.session else {
             return;
         };
-        let active = session.tabs.active;
-        let Some(tab) = session.tabs.list.get_mut(active) else {
+        let Some(tab) = session.tabs.current() else {
             return;
         };
         if !matches!(tab.kind, TabKind::Query | TabKind::Shell)
@@ -228,21 +209,8 @@ impl Workspace {
         }
         let id = tab.id;
         let is_shell = tab.kind == TabKind::Shell;
-        let saved = tab
-            .saved_query_id
-            .map(|query| State::get(cx).database.saved_query(query));
-        let text = tab.unsaved_text.clone();
-        let changed = tab.unsaved_changes;
+        let text = tab.unsaved_text.clone().unwrap_or_default();
         let (dialect, completer) = (session.driver.dialect(), session.completer.clone());
-        let saved = saved
-            .and_then(|saved| self.check(saved, window, cx))
-            .flatten();
-        // The text that was not saved, if there is any.
-        let text = match &saved {
-            Some(saved) if !changed => saved.text.clone(),
-            Some(saved) => text.unwrap_or_else(|| saved.text.clone()),
-            None => text.unwrap_or_default(),
-        };
         let text = if is_shell { String::new() } else { text };
 
         let vimrc = State::get(cx).data_dir.join("vimrc");
@@ -289,7 +257,6 @@ impl Workspace {
             shell: is_shell.then(Shell::default),
             text,
             dirty: false,
-            saved,
             statements: vec![],
             grid,
             results: vec![],
@@ -356,17 +323,14 @@ impl Workspace {
         let Some(query) = self.query_mut(key) else {
             return;
         };
-        let (unsaved, text, own) = (query.unsaved(), query.text.clone(), query.saved.is_some());
+        let text = Some(query.text.clone());
         if query.shell.is_some() {
             return;
         }
         let Some(tab) = self.tab_of(key) else {
             return;
         };
-        // An opened query is read again. Everything else is only in the tab.
-        let text = (unsaved || !own).then_some(text);
-        if (tab.unsaved_changes, &tab.unsaved_text) != (unsaved, &text) {
-            tab.unsaved_changes = unsaved;
+        if tab.unsaved_text != text {
             tab.unsaved_text = text;
             if let Some(query) = self.query_mut(key) {
                 query.dirty = true;
@@ -430,7 +394,7 @@ impl Workspace {
             EditorEvent::Submit => self.run_command(window, cx),
             EditorEvent::Earlier(back) => self.show_command(*back, window, cx),
             EditorEvent::QuickSearch => self.open_quick_search(window, cx),
-            EditorEvent::Command(command) => self.vim_command(key, command, window, cx),
+            EditorEvent::Command(command) => self.vim_command(command, window, cx),
             EditorEvent::Menu(at) => {
                 let items = self.editor_menu(cx);
                 self.open_context_menu(*at, items, cx);
@@ -438,28 +402,21 @@ impl Workspace {
         }
     }
 
-    fn vim_command(
-        &mut self,
-        key: TabId,
-        command: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn vim_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (name, rest) = command.split_once(' ').unwrap_or((command, ""));
         match name {
-            "w" => self.save_query(key, false, window, cx),
-            "x" | "wq" => self.save_query(key, true, window, cx),
-            "q" => self.close_active_tab(false, window, cx),
+            // The text is always kept.
+            "w" => self.write_texts(cx),
+            "q" | "x" | "wq" => self.close_active_tab(false, window, cx),
             "q!" => self.close_active_tab(true, window, cx),
             "qa" => {
-                let tabs = self.tabs().map(|tabs| tabs.list.iter().map(|tab| tab.id));
-                let ids = tabs.map(Iterator::collect).unwrap_or_default();
+                let ids = self.tabs().map(Tabs::queries).unwrap_or_default();
                 self.close_tabs(ids, false, window, cx);
             }
             "tabnew" if rest.trim().is_empty() => self.new_tab(window, cx),
             "tabnew" => {
                 let tab = Tab::new(TabKind::Query, rest.trim());
-                self.open_tab(tab, false, window, cx);
+                self.open_tab(tab, window, cx);
             }
             _ => {
                 let text = format!("Not an editor command: {name}");
@@ -981,10 +938,7 @@ impl Workspace {
         let Some(id) = self.tab_of(key).map(|tab| tab.id) else {
             return;
         };
-        let place = |tabs: &crate::tabs::Tabs| tabs.list.iter().position(|tab| tab.id == id);
-        if let Some(index) = self.tabs().and_then(place) {
-            self.go_to_tab(index, window, cx);
-        }
+        self.go_to_tab(id, window, cx);
     }
 
     fn keep_alive(&mut self, key: TabId, cx: &mut Context<Self>) {
@@ -1152,123 +1106,6 @@ impl Workspace {
         }
     }
 
-    /// Saves the text of a tab, after asking for a title if it has none.
-    pub(crate) fn save_query(
-        &mut self,
-        key: TabId,
-        close: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(query) = self.query(key).filter(|query| query.shell.is_none()) else {
-            return;
-        };
-        if let Some(saved) = &query.saved {
-            let (id, title, folder) = (saved.id, saved.title.clone(), saved.folder_id);
-            return self.write_query(key, Some(id), &title, folder, close, window, cx);
-        }
-        let form = SaveQuery {
-            key,
-            title: cx.new(|cx| InputState::new(window, cx)),
-            folder: None,
-            close,
-            error: None,
-        };
-        self.open_dialog(Dialog::SaveQuery(form), window, cx);
-    }
-
-    pub(crate) fn submit_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Dialog::SaveQuery(form)) = &self.dialog else {
-            return;
-        };
-        let title = form.title.read(cx).value().trim().to_string();
-        let (key, folder, close) = (form.key, form.folder, form.close);
-        let text = self.query(key).map(|query| query.text.trim().is_empty());
-        if title.is_empty() || text != Some(false) {
-            if let Some(Dialog::SaveQuery(form)) = &mut self.dialog {
-                form.error = Some("You need both a title, and some query text.".into());
-            }
-            return cx.notify();
-        }
-        self.close_dialog(window, cx);
-        self.write_query(key, None, &title, folder, close, window, cx);
-    }
-
-    #[expect(clippy::too_many_arguments)]
-    fn write_query(
-        &mut self,
-        key: TabId,
-        id: Option<i64>,
-        title: &str,
-        folder: Option<i64>,
-        close: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(text) = self.query(key).map(|query| query.text.clone()) else {
-            return;
-        };
-        let database = &State::get(cx).database;
-        let result = database
-            .save_query(id, title, &text, folder)
-            .and_then(|id| database.saved_query(id));
-        let Some(Some(saved)) = self.check(result, window, cx) else {
-            return;
-        };
-        if let Some(tab) = self.tab_of(key) {
-            tab.title.clone_from(&saved.title);
-            tab.saved_query_id = Some(saved.id);
-            tab.history_id = None;
-        }
-        if let Some(query) = self.query_mut(key) {
-            query.saved = Some(saved);
-            query.dirty = true;
-        }
-        self.text_changed(key, cx);
-        self.write_texts(cx);
-        self.toast(Tone::Success, "Query Saved", window, cx);
-        State::library_changed(cx);
-        if close && let Some(id) = self.tab_of(key).map(|tab| tab.id) {
-            self.close_tabs(vec![id], false, window, cx);
-        }
-    }
-
-    /// Shows a query that was renamed, moved, restored or deleted elsewhere.
-    pub(crate) fn refresh_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = &self.session else {
-            return;
-        };
-        let with = session.query_tabs.values();
-        let with = with.filter_map(|query| Some((query.key, query.saved.as_ref()?.id)));
-        for (key, id) in with.collect::<Vec<_>>() {
-            let saved = State::get(cx).database.saved_query(id);
-            let Some(saved) = self.check(saved, window, cx) else {
-                return;
-            };
-            let Some(query) = self.query_mut(key).filter(|query| query.saved != saved) else {
-                continue;
-            };
-            let unchanged = !query.unsaved();
-            let text = saved.as_ref().map(|saved| saved.text.clone());
-            let title = saved.as_ref().map(|saved| saved.title.clone());
-            let editor = query.editor.clone();
-            let differs = text.as_ref().is_some_and(|text| *text != query.text);
-            query.saved = saved;
-            query.dirty = true;
-            if let Some(tab) = self.tab_of(key) {
-                match title {
-                    Some(title) => tab.title = title,
-                    None => tab.saved_query_id = None,
-                }
-            }
-            if let Some(text) = text.filter(|_| unchanged && differs) {
-                editor.update(cx, |editor, cx| editor.set_text(text, window, cx));
-            }
-            self.text_changed(key, cx);
-        }
-        self.write_texts(cx);
-    }
-
     fn set_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(query) = self.active_query_mut() else {
             return;
@@ -1281,7 +1118,7 @@ impl Workspace {
     fn render_query_toolbar(&self, query: &QueryTab, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme(cx);
         let selected = query.editor.read(cx).state.read(cx).selected_range();
-        let (key, busy) = (query.key, query.running.is_some() || query.applying);
+        let busy = query.running.is_some() || query.applying;
         let pending = query.pending(cx) > 0;
         let blocked = busy || pending;
         let label = |main: bool, cx: &App| match (runs_current(main, cx), selected.is_empty()) {
@@ -1339,23 +1176,6 @@ impl Workspace {
                 to_file(other, false, "queryEditor.secondaryQueryToFileAction", cx),
             ]
         };
-        let save = toolbar_text_button("query-save", outlined_icon(icons::SAVE), "Save", cx)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.save_query(key, false, window, cx);
-            }))
-            .seen();
-        let history = query.saved.as_ref().map(|saved| {
-            hint_button(
-                "query-history",
-                icons::HISTORY,
-                "View Edit History",
-                format!("Updated at {}", saved.updated_at),
-                17.,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.open_versions(window, cx)))
-            .seen()
-        });
         let settings = menu_button("editor-settings", icons::SETTINGS, "Editor settings", cx);
         let choices = |this: &Self, _: &mut Window, cx: &mut Context<Self>| {
             let keymap = State::get(cx).settings().keymap;
@@ -1404,8 +1224,6 @@ impl Workspace {
                         runs,
                         cx,
                     )))
-                    .child(save)
-                    .children(history)
                     .child(self.with_menu("editor-settings", settings, choices, cx)),
             )
             .children(transactions.then(|| self.render_transaction(query, cx)))
@@ -1591,9 +1409,8 @@ impl Workspace {
                     return;
                 };
                 let in_grid = query.grid.focus_handle(cx).contains_focused(window, cx);
-                match in_grid && query.pending(cx) > 0 {
-                    true => this.apply_result(window, cx),
-                    false => this.save_query(query.key, false, window, cx),
+                if in_grid && query.pending(cx) > 0 {
+                    this.apply_result(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::Cancel, window, cx| {
@@ -1694,45 +1511,6 @@ impl Workspace {
                 .child(div().w(r(6.)).flex_none().truncate().child(name.clone()))
                 .child(text_field(("param", index), input, None, window, cx));
             body.push(row.into_any_element());
-        }
-        body
-    }
-
-    pub(crate) fn render_save_query(
-        &self,
-        form: &SaveQuery,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut body = Vec::new();
-        let error = form.error.clone();
-        body.extend(error.map(|error| {
-            alert(Tone::Danger, Some(icons::ERROR_OUTLINE), error, cx).into_any_element()
-        }));
-        let field = text_field("dialog-input", &form.title, None, window, cx);
-        body.push(labeled("Title", field).into_any_element());
-        let folders = self.session.as_ref().map(|s| s.query_folders.as_slice());
-        if let Some(folders) = folders.filter(|folders| !folders.is_empty()) {
-            let chosen = folders.iter().find(|folder| Some(folder.id) == form.folder);
-            let name = chosen.map_or("No folder".into(), |folder| folder.name.clone());
-            let choices = |this: &Self, _: &mut Window, _: &mut Context<Self>| {
-                let folders = this.query_folder_options(None).into_iter();
-                let item = |(id, name, depth): (Option<i64>, SharedString, usize)| {
-                    let label = format!("{}{name}", "   ".repeat(depth.saturating_sub(1)));
-                    Item::new(
-                        label,
-                        move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                            if let Some(Dialog::SaveQuery(form)) = &mut this.dialog {
-                                form.folder = id;
-                            }
-                            cx.notify();
-                        },
-                    )
-                };
-                folders.map(item).collect()
-            };
-            let select = self.select("save-query-folder", name, choices, cx);
-            body.push(labeled("Folder", select).into_any_element());
         }
         body
     }

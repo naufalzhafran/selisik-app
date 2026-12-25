@@ -5,17 +5,15 @@ use crate::Workspace;
 use crate::alter::{self, Alter};
 use crate::complete::Names;
 use crate::copy::{Format, copy};
-use crate::diagram::Scope;
 use crate::fields::{FieldColumn, FieldEvent, Fields, Kind, Options};
 use crate::overlay::Item;
 use crate::table::{grouped, keys};
-use crate::tabs::Tabs;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use selisik_core::tab::{Tab, TabKind};
+use selisik_core::tab::TabKind;
 use selisik_db::sql::Dialect;
-use selisik_db::{Column, Driver, PrimaryKeyColumn, TableProperties, TableRef, Value};
+use selisik_db::{Column, Driver, PrimaryKeyColumn, Table, TableProperties, TableRef, Value};
 use selisik_ui::controls::*;
 use selisik_ui::{icons, theme};
 use std::cell::RefCell;
@@ -81,7 +79,9 @@ pub(crate) struct StructureTab {
     pub table: TableRef,
     kind: String,
     parts: Vec<Part>,
-    active: usize,
+    pub active: usize,
+    /// Whether the diagram is shown instead of a part.
+    pub diagram: bool,
     loading: bool,
     error: Option<String>,
     columns: Vec<Column>,
@@ -399,7 +399,12 @@ impl StructureTab {
         self.parts.get(self.active)
     }
 
-    fn is_table(&self) -> bool {
+    pub fn columns_changed(&self, cx: &App) -> bool {
+        let part = self.parts.first();
+        part.is_some_and(|part| part.fields.read(cx).pending() > 0)
+    }
+
+    pub fn is_table(&self) -> bool {
         self.kind == "table"
     }
 
@@ -417,13 +422,29 @@ impl StructureTab {
 }
 
 impl Workspace {
+    /// The structure that is edited. None while its diagram is shown.
     pub(crate) fn active_structure(&self) -> Option<&StructureTab> {
+        self.shown_structure()
+            .filter(|structure| !structure.diagram)
+    }
+
+    /// The structure whose parts, or whose diagram, are shown.
+    pub(crate) fn shown_structure(&self) -> Option<&StructureTab> {
         let session = self.session.as_ref()?;
-        session.structures.get(&session.tabs.current()?.id)
+        // Its rows may be shown instead.
+        let tab = session.tabs.current()?;
+        let tab = Some(tab).filter(|tab| tab.kind == TabKind::TableProperties)?;
+        session.structures.get(&tab.id)
     }
 
     fn structure_mut(&mut self, id: i64) -> Option<&mut StructureTab> {
         self.session.as_mut()?.structures.get_mut(&id)
+    }
+
+    fn shown_structure_mut(&mut self) -> Option<&mut StructureTab> {
+        self.shown_structure()?;
+        let id = self.tabs()?.current()?.id;
+        self.structure_mut(id)
     }
 
     fn structure_id(&self) -> Option<i64> {
@@ -436,14 +457,12 @@ impl Workspace {
         let Some(session) = &mut self.session else {
             return;
         };
-        let active = session.tabs.active;
-        let Some(tab) = session.tabs.list.get_mut(active) else {
+        let Some(tab) = session.tabs.current() else {
             return;
         };
         if tab.kind != TabKind::TableProperties || session.structures.contains_key(&tab.id) {
             return;
         }
-        tab.unsaved_changes = false;
         let id = tab.id;
         let structure = StructureTab {
             table: TableRef {
@@ -453,6 +472,7 @@ impl Workspace {
             kind: tab.entity_kind.clone().unwrap_or_else(|| "table".into()),
             parts: vec![],
             active: 0,
+            diagram: false,
             loading: false,
             error: None,
             columns: vec![],
@@ -460,6 +480,7 @@ impl Workspace {
             length: None,
         };
         session.structures.insert(id, structure);
+        self.mark_unsaved(id, cx);
         self.load_structure(id, window, cx);
     }
 
@@ -617,7 +638,7 @@ impl Workspace {
         structure.columns = loaded.columns;
         structure.properties = loaded.properties.unwrap_or_default();
         structure.length = loaded.length;
-        self.mark_structure(id, cx);
+        self.mark_unsaved(id, cx);
         if self.structure_id() == Some(id)
             && self.dialog.is_none()
             && self.quick_search.is_none()
@@ -625,19 +646,6 @@ impl Workspace {
         {
             self.focus_tab(window, cx);
         }
-    }
-
-    /// Shows in the tab whether something is not saved.
-    fn mark_structure(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        let structure = session.structures.get(&id);
-        let pending = structure.is_some_and(|structure| structure.pending(cx) > 0);
-        if let Some(tab) = session.tabs.list.iter_mut().find(|tab| tab.id == id) {
-            tab.unsaved_changes = pending;
-        }
-        cx.notify();
     }
 
     fn filter_later(
@@ -688,7 +696,7 @@ impl Workspace {
         match *event {
             FieldEvent::Edited => {
                 part.error = None;
-                self.mark_structure(id, cx);
+                self.mark_unsaved(id, cx);
             }
             FieldEvent::Changed(row, column) if section == Section::Relations => {
                 let fields = part.fields.clone();
@@ -947,6 +955,8 @@ impl Workspace {
         session
             .tables
             .retain(|_, tab| tab.table != *table || tab.pending(cx) > 0);
+        // Its keys may be others as well.
+        self.load_diagram(id, window, cx);
         self.load_entities(window, cx);
     }
 
@@ -994,25 +1004,26 @@ impl Workspace {
         }
     }
 
-    /// Opens the rows of the table whose structure is shown.
-    fn view_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs().and_then(Tabs::current) else {
-            return;
-        };
-        let tab = Tab {
-            schema: tab.schema.clone(),
-            entity: tab.entity.clone(),
-            entity_kind: tab.entity_kind.clone(),
-            ..Tab::new(TabKind::Table, tab.title.clone())
-        };
-        self.open_tab(tab, false, window, cx);
+    /// Shows the diagram of the table next to its other parts.
+    fn show_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(structure) = self.shown_structure_mut() {
+            structure.diagram = structure.is_table();
+        }
+        self.focus_tab(window, cx);
+        cx.notify();
     }
 
-    fn structure_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(structure) = self.active_structure() {
-            let scope = Scope::Table(structure.table.clone());
-            self.open_diagram(scope, window, cx);
-        }
+    /// Opens a table with its diagram. Views have none, and show their columns.
+    pub(crate) fn open_table_diagram(
+        &mut self,
+        table: &Table,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_table(table, true, window, cx);
+        // It is there after this, also if the table was not open before.
+        self.prepare_structure(window, cx);
+        self.show_diagram(window, cx);
     }
 
     pub(crate) fn render_structure(
@@ -1022,7 +1033,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = theme(cx);
-        let pills = structure.parts.iter().enumerate().map(|(index, part)| {
+        // The columns are one of the two views.
+        let parts = structure.parts.iter().enumerate().skip(1);
+        let pills = parts.map(|(index, part)| {
             let title = part.section.title();
             let dirty = part.fields.read(cx).pending() > 0;
             let label = if dirty {
@@ -1030,13 +1043,13 @@ impl Workspace {
             } else {
                 title.into()
             };
-            pill(("structure", index), label, index == structure.active, cx)
+            let active = !structure.diagram && index == structure.active;
+            pill(("structure", index), label, active, cx)
                 .when(dirty, |this| this.tooltip(tooltip("Unsaved Changes")))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some(id) = this.structure_id()
-                        && let Some(structure) = this.structure_mut(id)
-                    {
+                    if let Some(structure) = this.shown_structure_mut() {
                         structure.active = index;
+                        structure.diagram = false;
                     }
                     this.focus_tab(window, cx);
                     cx.notify();
@@ -1049,47 +1062,16 @@ impl Workspace {
             .as_ref()
             .is_some_and(|session| session.driver.dialect().is_some());
         let diagram = (sql && structure.is_table()).then(|| {
-            pill("structure-diagram", "ER Diagram", false, cx)
-                .child(icon(icons::OPEN_IN_NEW).text_size(z(13.)))
-                .tooltip(tooltip("Open ER Diagram in a new tab"))
-                .on_click(cx.listener(|this, _, window, cx| this.structure_diagram(window, cx)))
+            pill("structure-diagram", "ER Diagram", structure.diagram, cx)
+                .on_click(cx.listener(|this, _, window, cx| this.show_diagram(window, cx)))
                 .seen()
         });
-        let data = tool(icon_text_button(
-            "structure-data",
-            icons::TABLE_VIEW,
-            "Data",
-            ButtonKind::Flat,
-            cx,
-        ))
-        .tooltip(tooltip("View Data"))
-        .on_click(cx.listener(|this, _, window, cx| this.view_data(window, cx)))
-        .seen();
-        let more = menu_button("structure-more", icons::SETTINGS, "Actions", cx);
-        let erd = diagram.is_some();
-        let items = move |_: &Self, _: &mut Window, cx: &mut Context<Self>| {
-            let mut items = vec![
-                Item::new("Refresh", |this, window, cx| {
-                    this.refresh_structure(window, cx)
-                })
-                .shortcut(keys("general.refresh", cx)),
-                Item::new("View Data", |this, window, cx| this.view_data(window, cx)),
-            ];
-            if erd {
-                items.push(Item::new("View ERD", |this, window, cx| {
-                    this.structure_diagram(window, cx);
-                }));
-            }
-            items
-        };
         let header = div()
             .flex()
             .flex_none()
             .items_center()
-            .h(z(38.))
-            .pl(z(4.))
-            .pr(z(8.))
-            .gap(r(0.5))
+            .h(z(40.))
+            .px(z(8.))
             .border_b_1()
             .border_color(Hsla::from(theme.nav_pills_line))
             .child(
@@ -1100,18 +1082,22 @@ impl Workspace {
                     .h_full()
                     .min_w(px(0.))
                     .overflow_x_scroll()
+                    .children(self.view_pills(cx))
                     .children(pills)
                     .children(diagram),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(r(0.25))
-                    .child(data)
-                    .child(self.with_menu("structure-more", more, items, cx)),
             );
+        if structure.diagram {
+            let diagram = self.active_diagram();
+            let diagram = diagram.map(|(id, diagram)| self.render_diagram(id, diagram, window, cx));
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .bg(Hsla::from(theme.background))
+                .child(header)
+                .child(div().flex_1().min_h(px(0.)).children(diagram))
+                .into_any_element();
+        }
         let error = structure.error.clone().map(|error| {
             div()
                 .px(r(1.))
@@ -1400,14 +1386,6 @@ impl Workspace {
         }
         items
     }
-}
-
-/// Whether the changes in tabs of this kind are lost when the app closes.
-pub(crate) fn unsaved_kind(kind: TabKind) -> bool {
-    matches!(
-        kind,
-        TabKind::Table | TabKind::TableProperties | TabKind::TableBuilder
-    )
 }
 
 #[cfg(test)]

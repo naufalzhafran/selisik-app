@@ -233,7 +233,7 @@ mod screens {
             self.typed(text);
         }
 
-        /// Replaces what is in the editor of the active tab.
+        /// Replaces what is in the editor of the query that is shown.
         fn write(&mut self, text: &str) {
             self.click_id("editor");
             self.press("mod-a backspace");
@@ -242,7 +242,7 @@ mod screens {
             self.press("mod-v");
         }
 
-        /// The text in the editor of the active tab.
+        /// The text in the editor of the query that is shown.
         fn written(&mut self) -> String {
             self.click_id("editor");
             self.press("mod-a mod-c right");
@@ -329,8 +329,7 @@ mod screens {
         let state = State::load(data, None).unwrap();
         let mut screen = Screen::open_state("first", state);
         screen.has("Demo Database");
-        screen.has("Welcome to Selisik! Click the demo database to explore app features or read the README.");
-        screen.shot("welcome");
+        screen.shot("first");
         let path = dir.join("notes.db");
         let file = rusqlite::Connection::open(&path).unwrap();
         file.execute_batch("CREATE TABLE notes (id INTEGER)")
@@ -340,9 +339,6 @@ mod screens {
             .cx
             .update(|cx| selisik_app::open_targets(vec![target], cx));
         screen.wait("notes");
-        screen.has_not("README");
-        let shown = screen.with(|_, cx| State::get(cx).settings().welcome_shown);
-        assert!(shown);
         screen.shot("opened");
         screen.click_id("connection-menu");
         screen.click("Disconnect");
@@ -562,8 +558,11 @@ mod screens {
         screen.later();
         screen.shot("connected");
 
-        screen.click("Expand customers");
-        screen.wait("city");
+        // Tables have no lines for their columns.
+        screen.has_not("Expand customers");
+        screen.click("Collapse All");
+        screen.has_not("customers");
+        screen.click("Expand All");
         screen.right_click("customers");
         screen.shot("table-menu");
         screen.click("Copy Name");
@@ -581,24 +580,32 @@ mod screens {
         screen.shot("hidden");
         screen.press("escape");
 
-        // Tabs.
-        screen.double_click_id(("entity", 1_usize));
+        // A table opens with one click. Queries have a page of their own.
+        screen.click_id(("entity", 1_usize));
+        screen.has("Count rows");
         screen.has("big_orders");
         screen.press("mod-t");
+        screen.has("Query #1");
+        screen.has_not("big_orders");
+        screen.press("mod-t");
         screen.has("Query #2");
+        screen.press("mod-1");
         screen.right_click("orders");
         screen.click("SQL: Create");
         screen.wait("SQL: orders");
-        screen.shot("tabs");
+        screen.shot("queries");
         screen.press("mod-w");
-        screen.has("Really close SQL: orders?");
-        screen.shot("close-tab");
-        screen.click_id("dialog-accept");
         screen.has_not("SQL: orders");
+        screen.has("Query #2");
+        screen.press("mod-shift-t");
+        screen.has("SQL: orders");
         screen.right_click("Query #2");
-        screen.shot("tab-menu");
+        screen.shot("query-menu");
         screen.click("Close Others");
         screen.has_not("Query #1");
+        screen.has_not("SQL: orders");
+        screen.click_id("page-table");
+        screen.has("Count rows");
 
         // Quick search.
         screen.click_id("search-button");
@@ -615,7 +622,9 @@ mod screens {
                 tabs.map(|tab| tab.title).collect::<Vec<_>>()
             })
         };
-        assert_eq!(tabs(&mut screen), ["Query #2", "customers"]);
+        let mut open = tabs(&mut screen);
+        open.sort();
+        assert_eq!(open, ["Query #2", "customers"]);
 
         // Rename, duplicate and drop.
         screen.right_click("orders");
@@ -660,9 +669,10 @@ mod screens {
         screen.with(|_, cx| {
             State::update_settings(cx, |settings| settings.appearance = Mode::Dark);
         });
-        screen.press("mod-w mod-w");
+        screen.press("mod-w");
         screen.shot("hints");
         screen.press("mod-shift-t");
+        screen.has("Count rows");
 
         // The same after a new start.
         drop(screen);
@@ -671,7 +681,7 @@ mod screens {
         screen.double_click_id(("saved-row", 2_usize));
         screen.wait("orders");
         screen.has_not("products");
-        assert_eq!(tabs(&mut screen).len(), 1);
+        assert_eq!(tabs(&mut screen).len(), 2);
         screen.shot("connected");
         screen.click_id("connection-menu");
         screen.click("Disconnect");
@@ -826,7 +836,7 @@ mod screens {
         screen.wait("SQL: customers");
         screen.shot("changes-sql");
         screen.press("mod-w");
-        screen.click_id("dialog-accept");
+        screen.click_id("page-table");
         screen.has("Apply");
         screen.click("Sort by name");
         screen.has("Confirmation");
@@ -1058,7 +1068,7 @@ mod screens {
         screen.wait("customers");
         screen.later();
         screen.right_click("customers");
-        screen.click("View Structure");
+        screen.click("View Columns");
         screen.wait("VARCHAR(80)");
         screen.shot("columns");
 
@@ -1079,6 +1089,7 @@ mod screens {
         screen.shot("changed");
         screen.press("mod-shift-s");
         screen.wait("SQL: customers");
+        screen.shot("sql");
         let sql = screen.written();
         assert!(
             sql.contains("RENAME COLUMN \"name\" TO \"full_name\""),
@@ -1086,6 +1097,7 @@ mod screens {
         );
         assert!(sql.contains("ADD COLUMN \"column_4\" BIGINT"), "{sql}");
         screen.press("mod-shift-w");
+        screen.click_id("page-table");
         // An index is on the column, so it cannot be dropped.
         screen.click_id("structure-apply");
         screen.wait_status("error in index");
@@ -1129,17 +1141,49 @@ mod screens {
         screen.has("No Relations");
         screen.click("Triggers");
         screen.shot("triggers");
-        screen.click_id("structure-data");
+        // The rows are in the same tab, and edits stay when it changes.
+        screen.click("Columns");
+        screen.click("full_name");
+        screen.press("mod-a");
+        screen.typed("full_nick");
+        screen.press("enter");
+        screen.has("Columns*");
+        screen.click("Data");
+        screen.wait("Count rows");
         screen.wait("full_name");
+        screen.has("Columns*");
+        screen.has_not("Triggers");
+        screen.shot("data");
+        screen.press("mod-w");
+        screen.has("Really close customers?");
+        screen.press("escape");
+        // The tree tells that there are edits when another table is shown.
+        screen.click("orders");
+        screen.wait("customer_id");
+        screen.shot("edits-elsewhere");
+        screen.click("customers");
+        screen.click("Columns*");
+        screen.has("full_nick");
+        screen.click_id("structure-reset");
+        screen.has("Columns");
+        // The menu goes to the open tab.
+        screen.right_click("customers");
+        screen.click("View Data");
+        screen.has_not("Triggers");
+        // Another table is shown in the same way.
+        screen.click("Columns");
+        screen.click("orders");
+        screen.wait("customer_id");
+        screen.has("Triggers");
 
         screen.right_click("orders");
-        screen.click("View Structure");
+        screen.click("View Columns");
         screen.wait("REAL");
         screen.click("Relations");
         screen.has("CASCADE");
         screen.shot("relations");
         screen.right_click("big_orders");
-        screen.click("View Structure");
+        screen.click("View Columns");
         screen.wait("Read Only");
         screen.has_not("Indexes");
         screen.shot("view");
@@ -1289,14 +1333,14 @@ mod screens {
         screen.press("escape");
         screen.press("mod-shift-w");
         screen.right_click("customers");
-        screen.click("View Structure");
+        screen.click("View Columns");
         screen.wait("VARCHAR(80)");
         screen.shot("structure");
         screen.click("Indexes");
         screen.shot("indexes");
         screen.press("mod-shift-w");
         screen.right_click("orders");
-        screen.click("View Structure");
+        screen.click("View Columns");
         screen.wait("total");
         screen.click("Relations");
         screen.shot("relations");
@@ -1305,6 +1349,7 @@ mod screens {
         screen.click("Export To File");
         screen.shot("export");
         screen.click_id("dialog-close");
+        screen.press("mod-2");
         screen.write("SELECT id, name, city FROM customers WHERE id > 0");
         screen.press("mod-enter");
         screen.wait("Bandung");
@@ -1313,7 +1358,6 @@ mod screens {
         screen.typed("cust");
         screen.shot("quick-search");
         screen.press("escape");
-        screen.click("History");
         screen.shot("history");
         screen.later();
     }
@@ -1368,11 +1412,11 @@ mod screens {
         screen.press("mod-i");
         screen.typed("3");
         screen.press("enter");
-        screen.has("Export Query #2");
+        screen.has("Export Query #1");
         screen.shot("export-query");
         screen.fill("export-name", "query.csv");
         screen.click("Run");
-        screen.wait("Export of Query #2 complete");
+        screen.wait("Export of Query #1 complete");
         assert_eq!(read("query.csv"), "name\nAda\nBob\n");
         screen.later();
 
@@ -1466,7 +1510,7 @@ mod screens {
         screen.press("mod-enter");
         screen.wait_not("Running");
         screen.with(|window, cx| window.dispatch_action(Box::new(selisik_app::Refresh), cx));
-        screen.wait_not("Expand orders");
+        screen.wait_not("orders");
         screen.with(|window, cx| window.dispatch_action(Box::new(selisik_app::RestoreBackup), cx));
         screen.wait("Configure");
         screen.fill("restore-file", &out.join("copy.db").to_string_lossy());
@@ -1475,7 +1519,7 @@ mod screens {
         screen.click("Run Restore");
         screen.shot("restore-ask");
         screen.click("Restore");
-        screen.wait("Expand orders");
+        screen.wait("orders");
         screen.wait("Restore complete");
         screen.later();
     }
@@ -1585,9 +1629,25 @@ mod screens {
         // One table and what it is related to.
         screen.right_click("orders");
         screen.click("View ERD");
+        // It is next to the other parts of the table.
         screen.wait("3 tables");
+        screen.has("Triggers");
         screen.shot("one-table");
         screen.later();
+        // The next table shows its diagram as well.
+        screen.click_id(("entity", 7_usize));
+        screen.wait("1 table");
+        screen.shot("next-table");
+        screen.click("Relations");
+        screen.has("Copy structure");
+        screen.has_not("1 table");
+        screen.click("ER Diagram");
+        screen.has("1 table");
+        screen.click("Columns");
+        screen.wait("boss");
+        screen.has_not("1 table");
+        screen.click("Data");
+        screen.has("Count rows");
     }
 
     /// The dialogs of the View and Help menus, and importing connections.
@@ -1613,11 +1673,11 @@ mod screens {
 
         let open = Box::new(selisik_app::KeyboardShortcuts);
         screen.with(|window, cx| window.dispatch_action(open, cx));
-        screen.has("Force Close Tab");
+        screen.has("Force Close");
         screen.shot("shortcuts");
         screen.typed("manual");
         screen.has("Manual Commit");
-        screen.has_not("Force Close Tab");
+        screen.has_not("Force Close");
         screen.shot("shortcuts-found");
         screen.press("escape");
 
@@ -1744,6 +1804,8 @@ mod screens {
         screen.click_id("connect");
         screen.wait("customers");
         screen.later();
+        screen.shot("tables");
+        screen.click_id("page-query");
         screen.has("Query #1");
         screen.shot("empty");
 
@@ -1847,8 +1909,8 @@ mod screens {
             formatted.starts_with("select\n  a.id,\n  a.name\nfrom\n"),
             "{formatted}"
         );
-        let at = screen.center("Query #1");
-        screen.press_at(at + point(px(0.), px(120.)), MouseButton::Right);
+        let at = screen.with(|window, _| window.find("editor").bounds().center());
+        screen.press_at(at, MouseButton::Right);
         screen.shot("editor-menu");
         screen.click("Open Query Formatter");
         screen.has("Super Formatter");
@@ -1864,49 +1926,30 @@ mod screens {
         screen.click_id("dialog-accept");
         assert!(screen.written().starts_with("SELECT\n"));
 
-        // Saving, and the versions.
+        // Several queries, which are kept without saving.
         screen.write("select 1");
-        screen.press("mod-s");
-        screen.has("Saved Query Name");
-        screen.fill("dialog-input", "Numbers");
-        screen.shot("save");
+        screen.right_click("Query #1");
+        screen.click("Rename");
+        screen.press("mod-a");
+        screen.typed("Numbers");
         screen.press("enter");
-        screen.wait("Numbers");
-        screen.write("select 1,\n  2");
-        screen.press("mod-s");
-        screen.later();
-        screen.write("select 1,\n  3");
-        screen.click_id("query-history");
-        screen.has("Currently unsaved changes");
-        screen.click_id(("version", 2_usize));
-        screen.shot("history");
-        screen.click_id("version-restore");
-        screen.has("Restore this version?");
-        screen.click_id("dialog-accept");
-        assert_eq!(screen.written(), "select 1");
-        screen.later();
-
-        // In the sidebar.
-        screen.click("Saved queries");
-        screen.click_id("queries-add");
-        screen.click("New folder");
-        screen.typed("Reports");
-        screen.press("enter");
-        screen.wait("Reports");
-        screen.click_id("queries-add");
-        screen.click("New query");
-        screen.wait("Query #1");
+        screen.has("Numbers");
+        screen.click_id("add-query");
+        screen.has("Query #1");
         screen.write("select 'not saved'");
-        let item = ("Saved queries", 0_usize);
-        let at = screen.with(|window, _| window.find(item).bounds().center());
-        screen.press_at(at, MouseButton::Right);
-        screen.shot("query-menu");
-        screen.click("Move");
-        screen.shot("move");
-        screen.press("escape");
+        screen.click("Numbers");
+        assert_eq!(screen.written(), "select 1");
+        screen.press("ctrl-tab");
+        assert_eq!(screen.written(), "select 'not saved'");
+        screen.shot("list");
+        screen.click_id(("history", 0_usize));
+        screen.has("Query #2");
+        screen.shot("from-history");
+        screen.press("mod-w");
+        screen.has_not("Query #2");
+        screen.click("Query #1");
         screen.click("History");
-        screen.shot("sidebar");
-        screen.click("Saved queries");
+        screen.shot("no-history");
 
         // Vim.
         screen.click_id("editor-settings");
@@ -1920,8 +1963,6 @@ mod screens {
         screen.typed(":");
         screen.typed("w");
         screen.press("enter");
-        screen.has("Saved Query Name");
-        screen.press("escape");
         screen.click_id("editor-settings");
         screen.click("default");
         assert_eq!(screen.written(), "SELECT 'not saved'");
@@ -1933,38 +1974,13 @@ mod screens {
         drop(screen);
         let mut screen = Screen::open("query-again", dir);
         screen.double_click_id(("saved-row", 2_usize));
-        screen.wait("customers");
+        // No table was open, so it starts with the queries.
         screen.wait("Query #1");
         screen.has("Numbers");
         assert_eq!(screen.written(), "SELECT 'not saved'");
         screen.shot("restored");
         screen.click("Numbers");
         assert_eq!(screen.written(), "select 1");
-
-        // Files.
-        let path = dir.join("Report of May.sql");
-        std::fs::write(&path, "select 'may'").unwrap();
-        let workspace = screen.workspace.clone();
-        screen.with(|window, cx| {
-            workspace.update(cx, |this, cx| {
-                this.import_queries(&[path, dir.join("missing.sql")], window, cx);
-            });
-        });
-        screen.wait("1 query imported");
-        screen.click("Saved queries");
-        screen.later();
-        let item = ("Saved queries", 1_usize);
-        screen.double_click_id(item);
-        assert_eq!(screen.written(), "select 'may'");
-        // A changed name shows in the tab as well.
-        let at = screen.with(|window, _| window.find(item).bounds().center());
-        screen.press_at(at, MouseButton::Right);
-        screen.click("Rename");
-        screen.press("mod-a");
-        screen.typed("May");
-        screen.press("enter");
-        screen.wait_not("Report of May");
-        screen.has("May");
     }
 
     fn server(name: &'static str, server: &Server, dir: &Path) {
@@ -2013,15 +2029,10 @@ mod screens {
         match server.kind {
             ConnectionKind::Redis => {
                 screen.wait("keys");
-                screen.has("Shell #1");
-                screen.click("Expand keys");
-                screen.wait("ttl");
             }
             _ => {
                 screen.wait("app_customers");
                 screen.has("app_names");
-                screen.click("Expand app_customers");
-                screen.wait("city");
                 screen.click("Expand app_add");
                 screen.wait("RETURN");
             }
@@ -2044,13 +2055,16 @@ mod screens {
             _ => transactions(&mut screen, server.kind),
         }
 
+        screen.click_id("page-table");
         if server.kind != ConnectionKind::Redis {
             screen.right_click("app_add");
             screen.click("SQL: Create");
             screen.wait("SQL: app_add");
+            screen.click_id("page-table");
             screen.right_click("app_customers");
             screen.click("SQL: Select Top");
             screen.has("SQL: app_customers");
+            screen.click_id("page-table");
             screen.click("Add Database");
             screen.shot("add-database");
             screen.typed("app_other");
@@ -2176,7 +2190,7 @@ mod screens {
 
         // Structure.
         screen.right_click("customers");
-        screen.click("View Structure");
+        screen.click("View Columns");
         screen.wait("born");
         screen.shot("columns");
         screen.click("name");
@@ -2192,7 +2206,7 @@ mod screens {
         screen.press("mod-s");
         screen.has("Columns cannot be empty");
         screen.right_click("orders");
-        screen.click("View Structure");
+        screen.click("View Columns");
         screen.wait("total");
         screen.click("Relations");
         screen.has("CASCADE");
@@ -2203,7 +2217,7 @@ mod screens {
         screen.wait(if postgres { "3 tables" } else { "2 tables" });
         screen.shot("diagram");
         // Only names in the tree are left.
-        screen.press("mod-shift-w mod-shift-w mod-shift-w");
+        screen.press("mod-shift-w mod-shift-w");
 
         // Export and import.
         let out = dir.join("out");
@@ -2308,12 +2322,15 @@ mod screens {
 
     /// Queries that only a server can run.
     fn transactions(screen: &mut Screen, kind: ConnectionKind) {
-        screen.click_id("add-tab");
+        screen.click_id("page-query");
         let count = "select count(*) as n from app_moves";
         screen.write("drop table if exists app_moves; create table app_moves (id int)");
         screen.press("mod-enter");
         screen.wait_status("No Results");
+        // The tree reads the new table without being asked.
+        screen.click_id("page-table");
         screen.wait("app_moves");
+        screen.click_id("page-query");
         screen.later();
 
         screen.click_id("commit-manual");
@@ -2323,12 +2340,11 @@ mod screens {
         screen.wait("2 affected");
         screen.shot("transaction");
         // Others do not see it yet.
-        screen.click_id("add-tab");
+        screen.click_id("add-query");
         screen.write(count);
         screen.press("mod-enter");
         screen.wait("0");
         screen.press("mod-w");
-        screen.click_id("dialog-accept");
         screen.click_id("transaction-rollback");
         screen.wait_not("Transaction active");
         screen.click_id("editor");
@@ -2383,14 +2399,16 @@ mod screens {
 
         screen.write("drop table app_moves");
         screen.press("mod-enter");
+        screen.click_id("page-table");
         screen.wait_not("app_moves");
+        screen.click_id("page-query");
         screen.press("mod-w");
-        screen.click_id("dialog-accept");
         screen.later();
     }
 
     fn shell(screen: &mut Screen) {
-        screen.click("Shell #1");
+        screen.click_id("page-query");
+        screen.has("Shell #1");
         let run = |screen: &mut Screen, command: &str| {
             screen.typed(command);
             screen.press("enter");
@@ -2521,7 +2539,7 @@ mod screens {
         screen.has_not("Oslo");
         screen.click("Toggle Secondary Sidebar");
         screen.click("Toggle Primary Sidebar");
-        screen.press("mod-w mod-w");
+        screen.press("mod-w");
     }
 
     /// Keys of Redis are a table as well.
@@ -2648,6 +2666,7 @@ mod screens {
         screen.fill("database", server.database);
         screen.click_id("connect");
         screen.wait("app_customers");
+        screen.click_id("page-query");
         screen.write("begin; select 1 as one");
         screen.press("mod-enter");
         screen.wait("Transaction active");

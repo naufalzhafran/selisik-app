@@ -13,7 +13,6 @@ use selisik_ui::controls::Tone;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-const README: &str = "https://github.com/naufalzhafran/selisik-app#readme";
 const DEMO: &[u8] = include_bytes!("../assets/demo.db");
 const DEMO_QUERY: &str = include_str!("../assets/demo.sql");
 
@@ -62,7 +61,10 @@ pub(crate) fn fill(data_dir: &Path, old_dir: Option<&Path>) -> Option<FirstStart
 fn add_demo(data_dir: &Path) -> Result<()> {
     let database = Database::open(data_dir)?;
     let path = data_dir.join("demo.db");
-    if let Err(error) = std::fs::write(&path, DEMO) {
+    // The Electron app put the same file here, and it may have been changed.
+    if !path.exists()
+        && let Err(error) = std::fs::write(&path, DEMO)
+    {
         tracing::warn!("The demo database could not be written: {error}");
         return Ok(());
     }
@@ -71,15 +73,13 @@ fn add_demo(data_dir: &Path) -> Result<()> {
         database: Some(path.to_string_lossy().into_owned()),
         ..SavedConnection::new(ConnectionKind::Sqlite)
     })?;
-    let query = database.save_query(None, "Demo Query", DEMO_QUERY, None)?;
     let tab = Tab {
-        saved_query_id: Some(query),
+        unsaved_text: Some(DEMO_QUERY.into()),
         active: true,
         position: 1.,
         ..Tab::new(TabKind::Query, "Demo Query")
     };
     database.save_tab(connection, &tab)?;
-    database.update_settings(|settings| settings.welcome_shown = false)?;
     Ok(())
 }
 
@@ -163,9 +163,9 @@ impl Workspace {
                     let items = report.items.iter().filter(|item| item.name == name);
                     items.map(|item| item.imported).sum::<usize>()
                 };
-                let (connections, queries) = (count("Connections"), count("Saved queries"));
+                let connections = count("Connections");
                 let mut text = format!(
-                    "Saved data of the previous version was copied, and the original is unchanged. Connections: {connections}. Saved queries: {queries}."
+                    "Saved data of the previous version was copied, and the original is unchanged. Connections: {connections}."
                 );
                 for note in &report.notes {
                     text.push_str("\n\n");
@@ -180,24 +180,6 @@ impl Workspace {
                 self.toast_with(Tone::Danger, text, vec![("Close", close)], window, cx);
             }
             None => {}
-        }
-        if !State::get(cx).settings().welcome_shown {
-            let read: Run = Rc::new(|_, _, cx| cx.open_url(README));
-            let hide: Run = Rc::new(|_, _, cx| {
-                State::update_settings(cx, |settings| settings.welcome_shown = true);
-            });
-            let text = "Click the demo database to explore app features or read the README.";
-            let buttons = vec![("README", read), ("Don't show again", hide)];
-            self.toast_with(Tone::Plain, text, buttons, window, cx);
-            self.title_last_toast("Welcome to Selisik!");
-        }
-    }
-
-    /// The welcome is over once there is a connection.
-    pub(crate) fn end_welcome(&mut self, cx: &mut Context<Self>) {
-        if !State::get(cx).settings().welcome_shown {
-            State::update_settings(cx, |settings| settings.welcome_shown = true);
-            self.close_titled_toasts();
         }
     }
 }
@@ -220,7 +202,6 @@ mod tests {
         assert!(dir.path().join("demo.db").is_file());
         let id = connections[0].id.unwrap();
         assert_eq!(database.tabs(id).unwrap().len(), 1);
-        assert!(!database.settings().unwrap().welcome_shown);
 
         // Not again after it was deleted.
         database.delete_connection(id).unwrap();
@@ -228,6 +209,22 @@ mod tests {
         assert!(fill(dir.path(), None).is_none());
         let database = Database::open(dir.path()).unwrap();
         assert!(database.connections().unwrap().is_empty());
+    }
+
+    #[test]
+    fn files_of_the_electron_app_in_the_same_folder_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = ["app.db", ".key", "demo.db", "user.config.ini"];
+        for name in names {
+            std::fs::write(dir.path().join(name), "; mine").unwrap();
+        }
+        let first = fill(dir.path(), Some(dir.path()));
+        assert!(matches!(first, Some(FirstStart::Failed(_))));
+        assert!(dir.path().join(FILE).is_file());
+        for name in names {
+            let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+            assert_eq!(text, "; mine", "{name}");
+        }
     }
 
     #[test]

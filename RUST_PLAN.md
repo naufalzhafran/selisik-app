@@ -16,8 +16,8 @@ supporting PostgreSQL, MySQL, SQLite and Redis. No web view, Node or JavaScript.
 |---|---|
 | PostgreSQL, MySQL (MariaDB through the same driver), SQLite, Redis | SQL Server, BigQuery, Bedrock, Redshift, CockroachDB, Greengage, TiDB, StarRocks |
 | Password and SSL connections, Unix sockets | SSH tunnels, AWS and Azure login |
-| Connection home, sidebar tree, tabs, status bar, quick search | Fields and menu items that only served removed features |
-| Table data, structure, query editor, history, saved queries, Redis shell | Third-party web plugins and the Manage Plugins dialog |
+| Connection home, sidebar tree, Table and Query pages, status bar, quick search | Fields and menu items that only served removed features |
+| Table data, structure, query editor, history, Redis shell | Third-party web plugins and the Manage Plugins dialog |
 | Export, import, backup and restore | AI Shell (a web plugin) |
 | Default, Dracula, GitHub and Solarized themes, light and dark | Custom CSS themes |
 | ER diagram, rebuilt natively | |
@@ -30,10 +30,22 @@ Chromium no longer draws them.
 
 **Since 2026-12-25 the look differs on purpose.** "Same UI" was the goal of the rewrite. The app now
 follows DataGrip's conventions instead, with more room and fewer unlabeled buttons: a neutral
-Default theme with a blue accent, flat tabs, Tables, Views and Routines folders in the tree, paging
-and row actions above the table, a filter row of its own, a tab per query result. The first
+Default theme with a blue accent, Tables, Views and Routines folders in the tree, row
+actions above the table, paging in the status bar, a filter row of its own, a tab per query result. The sidebar
+lists tables without their columns.
+
+There is no tab bar. A connection has two pages, Table and Query. The Table page shows the table that
+is clicked in the tree, with Data and Columns as sub tabs, and indexes, relations, triggers and the
+diagram of the table next to Columns. Builder, import, backup and the diagram of a whole database or
+schema open on that page and go back to the table when they
+are closed. The Query page lists the open queries at the left, above the history. Queries are not
+saved by hand: their text is kept until they are closed, and can be reopened after that. Saved
+queries, their folders, their edit history and importing `.sql` files are gone from the app. What was
+saved stays in the database, and an open query that belonged to a saved one keeps its text.
+
+The first
 screen follows Termius: Connections, Pinned, Recent and the folders at the left, a search that also
-opens a URL or file path, and connections as cards. Features and shortcuts are unchanged.
+opens a URL or file path, and connections as cards. Other features and shortcuts are unchanged.
 
 ## Technical choices
 
@@ -140,7 +152,7 @@ Run the checks with `cargo test --workspace` and
 
 | Part | Result |
 | --- | --- |
-| Data folder | `Selisik Native`, beside the Electron app's `Selisik` folder |
+| Data folder | `Selisik`, also the Electron app's. Until 2026-12-25 it was `Selisik Native` |
 | Import, real data | A copy of the development profile (`app-dev.db`) imported, contents equal. It is small: 1 connection, 1 query, 2 tabs, and no passwords, folders, history or pins |
 | Import, invented data | Covers every table with the real schema, and passwords encrypted by the Electron app's own library |
 | Themes | All 3,224 color values equaled what Chrome computes from the CSS. The Default theme was redrawn on 2026-12-25; the other three still match |
@@ -221,7 +233,7 @@ app with real clicks and keys, offscreen, and save pictures in `target/look/app-
 | Test | Covers |
 | --- | --- |
 | `start` | Home, all forms, saving, folders, pins, dragging, import from a URL, a failed connection |
-| `sqlite` | Tree, columns, pins, hidden items, tabs, quick search, rename, duplicate, drop, starting again |
+| `sqlite` | Tree, pins, hidden items, both pages, quick search, rename, duplicate, drop, starting again |
 | `many` | 10,000 tables: about 4 ms for a frame and 0.1 s for a search, in a debug build |
 | `postgres`, `mysql`, `mariadb`, `redis` | Test and connect, browse, add and change databases (not for Redis), reconnect |
 | `lost-pg`, `lost-my` | The server goes away and comes back |
@@ -279,7 +291,7 @@ until phase 7, and "View Structure" opens a tab without content until then.
 
 - Run, run current, cancel, parameters, multiple results, transactions
 - Completion from the schema, formatter and presets, find and replace, Vim mode
-- Saved queries, history, edit history, restoring unsaved tabs after restart
+- History, restoring queries after restart (saved queries and edit history were removed on 2026-12-25)
 - Redis shell tab
 
 **Done when:** daily query work no longer needs the Electron app. First version worth using daily.
@@ -293,16 +305,16 @@ used in a real window yet.
 | Part | Where |
 | --- | --- |
 | Splitting scripts, parameters, formatting | `crates/selisik-db`: `statement.rs`, `format.rs`, `words.rs` |
-| Saved queries, versions, history, presets | `crates/selisik-core`: `query.rs` |
+| History, presets, and the saved queries of before | `crates/selisik-core`: `query.rs` |
 | Editor, colors, completion, Vim | `crates/selisik-app`: `editor.rs`, `highlight.rs`, `complete.rs`, `vim.rs` |
-| The tab: running, transactions, saving, results | `query.rs`, `results.rs` |
-| Formatter, edit history, sidebar, Redis shell | `formatter.rs`, `versions.rs`, `queries.rs`, `shell.rs` |
+| Running, transactions, results | `query.rs`, `results.rs` |
+| Formatter, sidebar, Redis shell | `formatter.rs`, `queries.rs`, `shell.rs` |
 
 More tests in `screens`:
 
 | Test | Covers |
 | --- | --- |
-| `query` | Completion, run all and run current, several results, sorting and searching them, errors, parameters, canceling, editing a result, formatter and presets, saving, versions, folders, importing files, Vim, starting again |
+| `query` | Completion, run all and run current, several results, sorting and searching them, errors, parameters, canceling, editing a result, formatter and presets, several queries, renaming, history, Vim, starting again |
 | `postgres`, `mysql`, `mariadb` | Manual commit, rollback, transactions of a script, canceling inside one, new and dropped tables in the tree |
 | `redis` | Commands, errors, earlier commands, changing the database, `clear` |
 | `forgotten` | An open transaction warns, then is rolled back |
@@ -344,7 +356,7 @@ More tests in `screens`:
 
 | Test | Covers |
 | --- | --- |
-| `structure` | Changing columns, indexes and relations on SQLite, refused changes, copies, new tables |
+| `structure` | Switching between data and columns, changing columns, indexes and relations on SQLite, refused changes, copies, new tables |
 | `exports`, `imports`, `backups` | Every file format, filters, many tables, a failed import, backup and restore of SQLite |
 | `diagram` | Layout, dragging, zoom, hiding, one table, export as PNG |
 | `dialogs`, `pin` | Themes, shortcut search, privacy banner, connection files; creating, asking, changing the PIN and disconnecting when idle |
@@ -384,7 +396,7 @@ The comparison, packages and measurements are done. The trial period and the swi
 | Part | State |
 | --- | --- |
 | Comparison | Home, forms, tree, tabs, table, structure, query, results, history, quick search and export measured against the Electron app at 1200x800, light theme, and corrected |
-| Added while comparing | Drag to fill cells, download as Excel, counting rows on the structure tab, opening files and links, demo database and welcome notice |
+| Added while comparing | Drag to fill cells, download as Excel, counting rows on the structure tab, opening files and links, demo database |
 | First start | Copies the Electron app's saved data if there is any, else adds the demo database. The old files are only read |
 | macOS | `.app` and `.dmg` built, signed without a certificate, and used in a real window |
 | Linux | `.deb` and `.AppImage` built for arm64 on Ubuntu 24.04, and started on a virtual display |
@@ -405,8 +417,11 @@ Memory is macOS "footprint", summed over Electron's five processes.
 
 Decisions:
 
-- **Name.** Until the switch the package is called Selisik Native, with its own identifier and data
-  folder, so both apps can be installed. On Linux both have a `selisik` command, so not there.
+- **Name.** The package is called Selisik, with the identifier and data folder of the Electron app,
+  so it replaces that app on macOS. On Windows and Linux, remove the old app first, because its
+  installers work differently. The Electron app's own files in the folder are read once and never
+  changed. During phase 8 it was called Selisik Native. That name was never released, so nothing
+  moves data from the `Selisik Native` folder.
 - **Signing.** Certificates are needed for apps that open without a warning on other computers. The
   workflow signs and notarizes when the secrets listed in it exist. There are none yet.
 - **Updates.** Like the Electron app, it does not update itself or look for updates. A newer
@@ -432,8 +447,6 @@ Still to do:
 
 - Use the app as the main one for a while
 - Build and start the Windows installers, and sign all packages
-- Rename the package and identifier in `Packager.toml`, and `Selisik Native` in `dmg.sh` and
-  `selisik-core/src/paths.rs`, moving the data folder along
 
 ## Order
 

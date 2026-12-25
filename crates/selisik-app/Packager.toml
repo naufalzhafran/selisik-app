@@ -5,12 +5,10 @@
 # crates/selisik-app/dmg.sh for the disk image. An AppImage needs FUSE, or
 # APPIMAGE_EXTRACT_AND_RUN=1.
 #
-# The name and identifier differ from the Electron app's, so that both can be
-# installed. They can become "Selisik" and "io.github.naufalzhafran.selisik"
-# once nobody needs both.
+# The name and identifier are the Electron app's, which this app replaces.
 name = "selisik"
-product-name = "Selisik Native"
-identifier = "io.github.naufalzhafran.selisik.native"
+product-name = "Selisik"
+identifier = "io.github.naufalzhafran.selisik"
 version = "0.1.0"
 description = "SQL editor and database manager"
 homepage = "https://github.com/naufalzhafran/selisik-app"
@@ -48,7 +46,7 @@ signing-identity = "-"
 entitlements = "entitlements.plist"
 
 [deb]
-package-name = "selisik-native"
+package-name = "selisik"
 section = "database"
 depends = ["libc6", "libgcc-s1", "libfontconfig1", "libwayland-client0", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libvulkan1"]
 

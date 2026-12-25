@@ -6,7 +6,6 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use selisik_core::connection::{ConnectionKind, SavedConnection};
-use selisik_core::library::FolderKind;
 use selisik_core::url::is_sqlite_path;
 use selisik_ui::controls::*;
 use selisik_ui::{icons, theme};
@@ -572,12 +571,12 @@ impl Workspace {
             cx.notify();
         }
         let theme = theme(cx);
-        let options = self.folder_options(FolderKind::Connections, None);
+        let options = self.folder_options(None);
         let folders = (options.len() > 1).then(|| {
             let chosen = options.iter().find(|(id, ..)| *id == folder);
             let name = chosen.map_or("No folder".into(), |(_, name, _)| name.clone());
             let choices = move |this: &Self, _: &mut Window, _: &mut Context<Self>| {
-                let options = this.folder_options(FolderKind::Connections, None);
+                let options = this.folder_options(None);
                 let options = options.into_iter().map(|(id, name, depth)| {
                     let name = format!("{}{name}", "  ".repeat(depth.saturating_sub(1)));
                     Item::new(

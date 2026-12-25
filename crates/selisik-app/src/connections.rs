@@ -32,32 +32,19 @@ impl Library {
 pub(crate) enum MoveTarget {
     Connection { id: i64, name: String },
     Folder { id: i64, name: String },
-    Query { id: i64, name: String },
-    QueryFolder { id: i64, name: String },
 }
 
 impl MoveTarget {
     pub fn name(&self) -> &str {
         match self {
-            Self::Connection { name, .. }
-            | Self::Folder { name, .. }
-            | Self::Query { name, .. }
-            | Self::QueryFolder { name, .. } => name,
+            Self::Connection { name, .. } | Self::Folder { name, .. } => name,
         }
     }
 
     pub fn folder(&self) -> Option<i64> {
         match self {
-            Self::Connection { .. } | Self::Query { .. } => None,
-            Self::Folder { id, .. } | Self::QueryFolder { id, .. } => Some(*id),
-        }
-    }
-
-    /// Which folders it can be in.
-    pub fn kind(&self) -> FolderKind {
-        match self {
-            Self::Connection { .. } | Self::Folder { .. } => FolderKind::Connections,
-            Self::Query { .. } | Self::QueryFolder { .. } => FolderKind::Queries,
+            Self::Connection { .. } => None,
+            Self::Folder { id, .. } => Some(*id),
         }
     }
 }
@@ -121,14 +108,9 @@ impl Workspace {
     /// what is in it.
     pub(crate) fn folder_options(
         &self,
-        kind: FolderKind,
         except: Option<i64>,
     ) -> Vec<(Option<i64>, SharedString, usize)> {
-        let folders = match (kind, &self.session) {
-            (FolderKind::Connections, _) => self.library.folders.as_slice(),
-            (FolderKind::Queries, Some(session)) => &session.query_folders,
-            (FolderKind::Queries, None) => &[],
-        };
+        let folders = self.library.folders.as_slice();
         fn add(
             folders: &[Folder],
             parent: Option<i64>,
@@ -165,10 +147,6 @@ impl Workspace {
                 ids.retain(|other| *other != id);
                 ids.push(id);
                 database.place_connections(&ids, folder)
-            }
-            MoveTarget::Query { id, .. } => database.move_query(id, folder),
-            MoveTarget::QueryFolder { id, .. } => {
-                database.move_folder(FolderKind::Queries, id, folder)
             }
         };
         self.library_result(result, window, cx);
@@ -419,8 +397,6 @@ impl Workspace {
                 };
                 database.save_connection(&renamed).map(|_| ())
             }
-            // These have a dialog for it.
-            MoveTarget::Query { .. } | MoveTarget::QueryFolder { .. } => return,
         };
         self.library_result(result, window, cx);
     }

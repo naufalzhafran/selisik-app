@@ -1,13 +1,13 @@
 //! Exports of one table or query: the dialog, their progress, and downloads
 //! of results.
 
+use crate::Workspace;
 use crate::copy::{Cells, Format, copy};
 use crate::export::{self, Export, FileFormat, Outcome, Progress, Source};
 use crate::overlay::{Dialog, Item, Run};
 use crate::tools::{
     OptionsForm, Pick, file_time, line, output_folder, remember_folder, typed_path,
 };
-use crate::{State, Workspace};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -485,35 +485,5 @@ impl Workspace {
             }
         };
         self.run(work, done, window, cx);
-    }
-
-    /// Saves the text of a saved query to a file.
-    pub(crate) fn export_saved_query(
-        &mut self,
-        id: i64,
-        title: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = State::get(cx).database.saved_query_text(id);
-        let Some(text) = self.check(text, window, cx) else {
-            return;
-        };
-        let name = format!("{}.sql", export::safe_name(title));
-        let path = cx.prompt_for_new_path(&PathBuf::from(output_folder(cx)), Some(&name));
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(path))) = path.await {
-                let result = std::fs::write(&path, text);
-                this.update_in(cx, |this, window, cx| match result {
-                    Ok(()) => this.toast(Tone::Success, "Query exported", window, cx),
-                    Err(error) => {
-                        let text = format!("The query could not be exported: {error}");
-                        this.toast(Tone::Danger, text, window, cx);
-                    }
-                })
-                .ok();
-            }
-        })
-        .detach();
     }
 }

@@ -15,7 +15,7 @@ use crate::{State, Workspace};
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use selisik_core::connection::{ConnectionKind, SavedConnection};
-use selisik_core::library::{Folder, FolderKind};
+use selisik_core::database::Database;
 use selisik_core::tab::{QueryItem, Tab, TabKind};
 use selisik_db::{
     Driver, Element as Kind, Error, Filter, Limits, NameFilter, Routine, Table, TableQuery,
@@ -51,17 +51,8 @@ pub(crate) struct Session {
     /// What the editors suggest.
     pub completer: Completer,
     pub viewer: Viewer,
-    pub query_folders: Vec<Folder>,
-    pub queries: Vec<QueryItem>,
     pub history: Vec<QueryItem>,
-    /// Which section below the tree is open.
-    pub section: Option<Section>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Section {
-    Queries,
-    History,
+    pub history_open: bool,
 }
 
 impl Session {
@@ -73,6 +64,28 @@ impl Session {
     pub fn single_database(&self) -> bool {
         self.connection.kind == ConnectionKind::Sqlite
     }
+}
+
+/// Queries that were saved before saving was removed keep their text.
+fn keep_texts(mut tabs: Vec<Tab>, database: &Database) -> Vec<Tab> {
+    for tab in &mut tabs {
+        let Some(id) = tab.saved_query_id else {
+            continue;
+        };
+        if !tab.unsaved_changes || tab.unsaved_text.is_none() {
+            match database.saved_query_text(id) {
+                Ok(text) => tab.unsaved_text = Some(text),
+                Err(error) => {
+                    tracing::error!("A saved query could not be read: {error}");
+                    continue;
+                }
+            }
+        }
+        tab.saved_query_id = None;
+        // So that it is written, although it did not move.
+        tab.position = 0.;
+    }
+    tabs
 }
 
 fn limits(kind: ConnectionKind, cx: &App) -> Limits {
@@ -222,13 +235,12 @@ impl Workspace {
             names: Rc::new(RefCell::new(names)),
             driver: Rc::new(RefCell::new(driver.clone())),
         };
-        self.end_welcome(cx);
         self.session = Some(Session {
             id: self.next_session,
             database: active_database(&connection),
             databases: vec![],
             tree: Tree::new(connection.kind != ConnectionKind::Redis, window, cx),
-            tabs: Tabs::new(tabs),
+            tabs: Tabs::new(keep_texts(tabs, &State::get(cx).database)),
             tables: HashMap::new(),
             query_tabs: HashMap::new(),
             structures: HashMap::new(),
@@ -236,17 +248,12 @@ impl Workspace {
             diagrams: HashMap::new(),
             tools: HashMap::new(),
             completer,
-            query_folders: vec![],
             viewer: Viewer::new(window, cx),
-            queries: vec![],
             history: vec![],
-            section: None,
+            history_open: true,
             connection,
             driver,
         });
-        if self.tabs().is_some_and(|tabs| tabs.list.is_empty()) {
-            self.new_tab(window, cx);
-        }
         self.load_queries(window, cx);
         self.load_names(window, cx);
         self.load_databases(window, cx);
@@ -369,6 +376,7 @@ impl Workspace {
         if let Some(database) = database {
             session.database = Some(database);
             session.tree.clear();
+            session.tabs.leave_tables();
             // The same names are other tables there.
             session.tables.clear();
             session.structures.clear();
@@ -474,7 +482,6 @@ impl Workspace {
                     .set_entities(tables, routines, default.as_deref());
             }
             this.tree_changed(cx);
-            this.load_expanded_columns(window, cx);
         };
         self.run_in_session(work, done, window, cx);
     }
@@ -506,15 +513,9 @@ impl Workspace {
     pub(crate) fn load_queries(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let database = &State::get(cx).database;
         let id = self.session.as_ref().and_then(|s| s.connection.id);
-        let queries = database.saved_queries();
-        let folders = database.folders(FolderKind::Queries);
         let history = id.map_or(Ok(vec![]), |id| database.query_history(id, 100));
-        let queries = self.check(queries, window, cx).unwrap_or_default();
-        let folders = self.check(folders, window, cx).unwrap_or_default();
         let history = self.check(history, window, cx).unwrap_or_default();
         if let Some(session) = &mut self.session {
-            session.query_folders = folders;
-            session.queries = queries;
             session.history = history;
         }
         cx.notify();
@@ -576,7 +577,7 @@ impl Workspace {
         redis.then(|| "Not supported for Redis".into())
     }
 
-    /// The menu of a table, view, routine, schema or column.
+    /// The menu of a table, view, routine, schema or parameter.
     pub(crate) fn entity_menu(&self, entry: &Entry) -> Vec<Item> {
         let copy_name = {
             let name = entry.name().to_string();
@@ -584,7 +585,7 @@ impl Workspace {
                 cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
             })
         };
-        if let Entry::Column(_) = entry {
+        if let Entry::Parameter(_) = entry {
             return vec![copy_name];
         }
         let hide = {
@@ -650,7 +651,7 @@ impl Workspace {
                     Item::new(
                         label,
                         move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                            this.open_table(&table, structure, false, window, cx);
+                            this.open_table(&table, structure, window, cx);
                         },
                     )
                 };
@@ -672,7 +673,7 @@ impl Workspace {
                 let diagram = {
                     let table = table.clone();
                     Item::new("View ERD", move |this, window, cx| {
-                        this.open_diagram(Scope::Table(table.table_ref()), window, cx);
+                        this.open_table_diagram(&table, window, cx);
                     })
                 };
                 let export = {
@@ -689,7 +690,7 @@ impl Workspace {
                 };
                 vec![
                     open("View Data", false),
-                    open("View Structure", true),
+                    open("View Columns", true),
                     diagram.disabled(redis || !is_table),
                     export.disabled(redis),
                     import.off(unless(is_table && !redis, "Importing into this")),
@@ -707,7 +708,7 @@ impl Workspace {
                     drop.off(blocked.clone()).danger(),
                 ]
             }
-            Entry::Group(..) | Entry::Column(_) => vec![],
+            Entry::Group(..) | Entry::Parameter(_) => vec![],
         }
     }
 
@@ -766,10 +767,9 @@ impl Workspace {
     ) {
         let tab = Tab {
             unsaved_text: Some(sql),
-            unsaved_changes: true,
             ..Tab::new(TabKind::Query, title)
         };
-        self.open_tab(tab, false, window, cx);
+        self.open_tab(tab, window, cx);
     }
 
     fn ask_rename(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
@@ -1091,6 +1091,7 @@ impl Workspace {
                     let old: Vec<_> = tabs.map(|tab| std::mem::take(&mut tab.id)).collect();
                     let mut tables = std::mem::take(&mut session.tables);
                     let mut queries = std::mem::take(&mut session.query_tabs);
+                    let mut structures = std::mem::take(&mut session.structures);
                     self.save_tabs(window, cx);
                     if let Some(session) = &mut self.session {
                         let ids = old.iter().zip(&session.tabs.list);
@@ -1101,8 +1102,13 @@ impl Workspace {
                             if let Some(query) = queries.remove(old) {
                                 session.query_tabs.insert(tab.id, query);
                             }
+                            if let Some(structure) = structures.remove(old) {
+                                session.structures.insert(tab.id, structure);
+                            }
                         }
+                        session.tabs.renumber(&old);
                     }
+                    self.save_tabs(window, cx);
                 }
                 self.close_dialog(window, cx);
                 self.toast(Tone::Success, "Connection Saved", window, cx);
@@ -1150,5 +1156,35 @@ impl Workspace {
             }
         };
         self.run(work, done, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn saved_queries_keep_their_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = Database::open(dir.path()).unwrap();
+        let id = database.save_query(None, "Old", "select 1", None).unwrap();
+        let tab = Tab {
+            id: 1,
+            saved_query_id: Some(id),
+            ..Tab::new(TabKind::Query, "Old")
+        };
+        let edited = Tab {
+            id: 2,
+            unsaved_changes: true,
+            unsaved_text: Some("select 2".into()),
+            ..tab.clone()
+        };
+        let tabs = keep_texts(vec![tab, edited], &database);
+        let texts: Vec<_> = tabs.iter().map(|tab| tab.unsaved_text.as_deref()).collect();
+        assert_eq!(texts, [Some("select 1"), Some("select 2")]);
+        assert!(tabs.iter().all(|tab| tab.saved_query_id.is_none()));
+        // What was saved is still there.
+        assert_eq!(database.saved_query_text(id).unwrap(), "select 1");
     }
 }

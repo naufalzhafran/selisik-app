@@ -557,7 +557,7 @@ impl Workspace {
             _ => "Data Export",
         };
         let tab = selisik_core::tab::Tab::new(kind, title);
-        self.open_tab(tab, false, window, cx);
+        self.open_tab(tab, window, cx);
     }
 
     /// The results of work with the connection that is gone do not come.

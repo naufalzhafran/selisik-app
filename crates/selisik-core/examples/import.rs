@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
-    let old = arguments.next().or_else(paths::electron_data_dir);
+    let old = arguments.next().or_else(paths::data_dir);
     let new = arguments.next().or_else(paths::data_dir);
     let (Some(old), Some(new)) = (old, new) else {
         return Err("No home folder".into());

@@ -80,8 +80,6 @@ pub struct Settings {
     pub diagram_all_columns: bool,
     /// The part of the window the list of connections takes, from 0 to 1.
     pub connections_sidebar_size: f64,
-    /// The notice about the demo database is no longer needed.
-    pub welcome_shown: bool,
 }
 
 impl Default for Settings {
@@ -118,7 +116,6 @@ impl Default for Settings {
             expand_foreign_keys: false,
             diagram_all_columns: false,
             connections_sidebar_size: 0.22,
-            welcome_shown: true,
         }
     }
 }

@@ -228,7 +228,7 @@ impl Workspace {
                 is_partition: false,
             };
             this.load_entities(window, cx);
-            this.open_table(&table, true, false, window, cx);
+            this.open_table(&table, true, window, cx);
             this.close_tabs(vec![id], true, window, cx);
         };
         self.run_in_session(work, done, window, cx);
@@ -303,8 +303,6 @@ impl Workspace {
             .text_size(r(0.85))
             .border_b_1()
             .border_color(Hsla::from(theme.palette.gray.alpha(4)))
-            .child(icon(icons::ADD_BOX).text_size(z(16.)))
-            .child("New Table")
             .child(div().flex_1())
             .child(div().flex().child(create).child(self.with_menu(
                 "create-table-menu",

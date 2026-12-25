@@ -1,8 +1,8 @@
 //! The tab bar, and what the tabs show.
 
-use crate::overlay::Item;
-use crate::structure::unsaved_kind;
+use crate::overlay::{Dialog, Item, Prompt};
 use crate::{State, Workspace};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use selisik_core::connection::ConnectionKind;
@@ -11,10 +11,40 @@ use selisik_core::tab::{Tab, TabKind};
 use selisik_db::{Table, TableKind, TableRef};
 use selisik_ui::controls::*;
 use selisik_ui::{Color, Theme, icons, theme};
+use std::rc::Rc;
 
+/// The two main pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Page {
+    /// Tables, and what is done with them, such as exports and diagrams.
+    Tables,
+    Queries,
+}
+
+impl Page {
+    pub fn of(kind: TabKind) -> Self {
+        match kind {
+            TabKind::Query | TabKind::Shell => Self::Queries,
+            _ => Self::Tables,
+        }
+    }
+}
+
+/// Whether a tab shows a table, not a tool.
+fn is_table(tab: &Tab) -> bool {
+    matches!(tab.kind, TabKind::Table | TabKind::TableProperties)
+}
+
+/// Everything that is open. Each page shows one of them, and there is no bar
+/// for the others: tables are found in the tree, and queries in their list.
 pub(crate) struct Tabs {
     pub list: Vec<Tab>,
-    pub active: usize,
+    pub page: Page,
+    /// What the pages show, by the id of the tab.
+    table: Option<i64>,
+    query: Option<i64>,
+    /// The table to go back to when a tool is closed.
+    before: Option<i64>,
     /// The last id of a tab that is not saved. They are negative.
     unsaved_id: i64,
     /// Closed tabs of a connection that is not saved, the last one at the end.
@@ -24,40 +54,122 @@ pub(crate) struct Tabs {
 impl Tabs {
     pub fn new(mut list: Vec<Tab>) -> Self {
         // Edits in tables are not kept when the app closes.
-        for tab in list.iter_mut().filter(|tab| unsaved_kind(tab.kind)) {
+        for tab in &mut list {
             tab.unsaved_changes = false;
         }
+        let of = |page: Page| list.iter().filter(move |tab| Page::of(tab.kind) == page);
+        let active = |page: Page| of(page).find(|tab| tab.active).map(|tab| tab.id);
+        let first = of(Page::Queries).next().map(|tab| tab.id);
+        let (table, query) = (active(Page::Tables), active(Page::Queries));
         Self {
-            active: list.iter().position(|tab| tab.active).unwrap_or(0),
+            page: match (table, query) {
+                (None, Some(_)) => Page::Queries,
+                _ => Page::Tables,
+            },
+            table,
+            query: query.or(first),
             list,
+            before: None,
             unsaved_id: 0,
             closed: vec![],
         }
     }
 
-    pub fn current(&self) -> Option<&Tab> {
-        self.list.get(self.active)
+    fn shown(&self) -> Option<i64> {
+        match self.page {
+            Page::Tables => self.table,
+            Page::Queries => self.query,
+        }
     }
-}
 
-/// A tab that is being moved.
-#[derive(Clone)]
-struct DraggedTab {
-    id: i64,
-    title: SharedString,
-}
+    pub fn current(&self) -> Option<&Tab> {
+        let id = self.shown()?;
+        self.list.iter().find(|tab| tab.id == id)
+    }
 
-impl Render for DraggedTab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme(cx);
-        div()
-            .px(r(0.8))
-            .py(r(0.4))
-            .rounded(z(6.))
-            .text_size(r(0.85))
-            .bg(Hsla::from(theme.tab_active_bg))
-            .text_color(Hsla::from(theme.tab_active_fg))
-            .child(self.title.clone())
+    pub fn current_mut(&mut self) -> Option<&mut Tab> {
+        let id = self.shown()?;
+        self.list.iter_mut().find(|tab| tab.id == id)
+    }
+
+    /// The ids of the open queries, in order.
+    pub fn queries(&self) -> Vec<i64> {
+        let queries = self.list.iter();
+        let queries = queries.filter(|tab| Page::of(tab.kind) == Page::Queries);
+        queries.map(|tab| tab.id).collect()
+    }
+
+    /// `Query #3`, after the highest number there is.
+    pub fn next_title(&self, name: &str) -> String {
+        let numbers = self.list.iter().filter_map(|tab| {
+            let number = tab.title.strip_prefix(name)?.strip_prefix(" #")?;
+            number.parse::<u32>().ok()
+        });
+        format!("{name} #{}", numbers.max().unwrap_or(0) + 1)
+    }
+
+    /// Goes to a tab, and to its page.
+    fn show(&mut self, id: i64) {
+        let Some(tab) = self.list.iter().find(|tab| tab.id == id) else {
+            return;
+        };
+        self.page = Page::of(tab.kind);
+        match self.page {
+            Page::Queries => self.query = Some(id),
+            Page::Tables => {
+                let shown = self.list.iter().find(|tab| Some(tab.id) == self.table);
+                if let Some(shown) = shown.filter(|tab| is_table(tab)) {
+                    self.before = Some(shown.id);
+                }
+                self.table = Some(id);
+            }
+        }
+    }
+
+    /// Takes tabs out, and shows something else if one of them was shown.
+    fn remove(&mut self, ids: &[i64]) -> Vec<Tab> {
+        let queries = self.queries();
+        let gone = |id: &Option<i64>| id.is_some_and(|id| ids.contains(&id));
+        if gone(&self.query) {
+            let at = queries.iter().position(|id| Some(*id) == self.query);
+            let at = at.unwrap_or(0);
+            let next = queries[at..].iter().chain(queries[..at].iter().rev());
+            self.query = next.copied().find(|id| !ids.contains(id));
+        }
+        if gone(&self.before) {
+            self.before = None;
+        }
+        if gone(&self.table) {
+            let shown = self.list.iter().find(|tab| Some(tab.id) == self.table);
+            // From a table, there is nothing to go back to.
+            self.table = match shown {
+                Some(tab) if !is_table(tab) => self.before.take(),
+                _ => None,
+            };
+        }
+        let (closed, open) = std::mem::take(&mut self.list)
+            .into_iter()
+            .partition(|tab| ids.contains(&tab.id));
+        self.list = open;
+        closed
+    }
+
+    /// Another database was opened, which has other tables.
+    pub fn leave_tables(&mut self) {
+        (self.table, self.before) = (None, None);
+        for tab in &mut self.list {
+            tab.unsaved_changes = false;
+        }
+    }
+
+    /// The tabs have new ids. `old` are those from before, in order.
+    pub fn renumber(&mut self, old: &[i64]) {
+        let ids = old.iter().zip(&self.list);
+        let ids: Vec<_> = ids.map(|(old, tab)| (*old, tab.id)).collect();
+        for id in [&mut self.table, &mut self.query, &mut self.before] {
+            let new = ids.iter().find(|(old, _)| Some(*old) == *id);
+            *id = new.map(|(_, new)| *new);
+        }
     }
 }
 
@@ -68,22 +180,6 @@ pub(crate) fn table_icon(kind: &str, theme: &Theme) -> (char, Color) {
         _ => theme.icon_table_fg,
     };
     (icons::GRID_ON, color)
-}
-
-fn tab_icon(tab: &Tab, theme: &Theme) -> (char, Color) {
-    match tab.kind {
-        TabKind::Table => table_icon(tab.entity_kind.as_deref().unwrap_or("table"), theme),
-        TabKind::Query => (icons::CODE, theme.icon_query_fg),
-        TabKind::Shell => (icons::TERMINAL, theme.icon_query_fg),
-        TabKind::TableProperties => {
-            let (_, color) = table_icon(tab.entity_kind.as_deref().unwrap_or("table"), theme);
-            (icons::CONSTRUCTION, color)
-        }
-        TabKind::TableBuilder => (icons::ADD, theme.icon_table_fg),
-        TabKind::Settings => (icons::SETTINGS, theme.tab_fg),
-        TabKind::ErDiagram => (icons::ACCOUNT_TREE, theme.tab_fg),
-        _ => (icons::SETTINGS_BACKUP_RESTORE, theme.tab_fg),
-    }
 }
 
 /// How a kind of table is stored.
@@ -110,11 +206,11 @@ impl Workspace {
             return;
         };
         let tabs = &mut session.tabs;
-        tabs.active = tabs.active.min(tabs.list.len().saturating_sub(1));
+        let shown = [tabs.table, tabs.query];
         let mut result = Ok(());
         for (index, tab) in tabs.list.iter_mut().enumerate() {
             let position = (index + 1) as f64;
-            let active = index == tabs.active;
+            let active = shown.contains(&Some(tab.id));
             let same = tab.id != 0 && tab.position == position && tab.active == active;
             tab.position = position;
             tab.active = active;
@@ -138,36 +234,32 @@ impl Workspace {
     }
 
     /// Opens a tab, or goes to the one that already shows the same.
-    pub(crate) fn open_tab(
-        &mut self,
-        tab: Tab,
-        in_background: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tabs) = self.tabs_mut() else {
             return;
         };
         let open = tabs.list.iter().position(|other| other.same_content(&tab));
-        let index = open.unwrap_or_else(|| {
-            tabs.list.push(tab);
-            tabs.list.len() - 1
-        });
-        if !in_background || tabs.list.len() == 1 {
-            tabs.active = index;
-            self.save_tabs(window, cx);
-            // Not on something that is no longer shown.
-            self.focus_tab(window, cx);
-            return;
-        }
+        let index = match open {
+            Some(index) => {
+                tabs.list[index].show_as(tab.kind);
+                index
+            }
+            None => {
+                tabs.list.push(tab);
+                tabs.list.len() - 1
+            }
+        };
+        // Gives it an id, if it is new.
         self.save_tabs(window, cx);
+        if let Some(tab) = self.tabs().and_then(|tabs| tabs.list.get(index)) {
+            self.go_to_tab(tab.id, window, cx);
+        }
     }
 
     pub(crate) fn open_table(
         &mut self,
         table: &Table,
         structure: bool,
-        in_background: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -181,7 +273,89 @@ impl Workspace {
             entity_kind: Some(table_kind_id(table.kind).into()),
             ..Tab::new(kind, table.name.clone())
         };
-        self.open_tab(tab, in_background, window, cx);
+        self.open_tab(tab, window, cx);
+        if structure
+            && let Some(session) = &mut self.session
+            && let Some(tab) = session.tabs.current()
+            && let Some(structure) = session.structures.get_mut(&tab.id)
+        {
+            structure.diagram = false;
+        }
+    }
+
+    /// Shows the rows or the columns of the table in the active tab.
+    fn show_view(&mut self, columns: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let Some(tab) = session.tabs.current_mut() else {
+            return;
+        };
+        tab.show_as(match columns {
+            true => TabKind::TableProperties,
+            false => TabKind::Table,
+        });
+        if columns && let Some(structure) = session.structures.get_mut(&tab.id) {
+            structure.active = 0;
+            structure.diagram = false;
+        }
+        self.save_tabs(window, cx);
+        self.focus_tab(window, cx);
+    }
+
+    /// The two views of a table: its rows and its columns.
+    pub(crate) fn view_pills(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(session) = &self.session else {
+            return vec![];
+        };
+        let Some(tab) = session.tabs.current() else {
+            return vec![];
+        };
+        let rows = tab.kind == TabKind::Table;
+        let table = session.tables.get(&tab.id);
+        let structure = session.structures.get(&tab.id);
+        let edited = table.is_some_and(|table| table.pending(cx) > 0);
+        // The other parts have their own mark when they are shown.
+        let changed = structure.is_some_and(|structure| match rows {
+            true => structure.pending(cx) > 0,
+            false => structure.columns_changed(cx),
+        });
+        let columns =
+            !rows && structure.is_none_or(|structure| structure.active == 0 && !structure.diagram);
+        let views = [
+            ("view-data", "Data", rows, edited),
+            ("view-columns", "Columns", columns, changed),
+        ];
+        let views = views.map(|(id, name, active, dirty)| {
+            let label = if dirty {
+                format!("{name}*")
+            } else {
+                name.into()
+            };
+            pill(id, label, active, cx)
+                .when(dirty, |this| this.tooltip(tooltip("Unsaved Changes")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_view(id == "view-columns", window, cx);
+                }))
+                .seen()
+                .into_any_element()
+        });
+        views.into()
+    }
+
+    /// Whether a tab has edits in its rows or in its structure.
+    pub(crate) fn mark_unsaved(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let rows = session.tables.get(&id);
+        let rows = rows.is_some_and(|table| table.pending(cx) > 0);
+        let structure = session.structures.get(&id);
+        let structure = structure.is_some_and(|structure| structure.pending(cx) > 0);
+        if let Some(tab) = session.tabs.list.iter_mut().find(|tab| tab.id == id) {
+            tab.unsaved_changes = rows || structure;
+        }
+        cx.notify();
     }
 
     /// A shell for Redis, and a query for the others.
@@ -211,33 +385,44 @@ impl Workspace {
             TabKind::Query => "Query",
             TabKind::Shell => "Shell",
             _ => {
-                self.open_tab(Tab::new(kind, "New Table"), false, window, cx);
+                self.open_tab(Tab::new(kind, "New Table"), window, cx);
                 return;
             }
         };
-        let numbers = tabs.list.iter().filter_map(|tab| {
-            let number = tab.title.strip_prefix(name)?.strip_prefix(" #")?;
-            number.parse::<u32>().ok()
-        });
-        let title = format!("{name} #{}", numbers.max().unwrap_or(0) + 1);
-        self.open_tab(Tab::new(kind, title), false, window, cx);
+        let title = tabs.next_title(name);
+        self.open_tab(Tab::new(kind, title), window, cx);
     }
 
-    pub(crate) fn go_to_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tabs) = self.tabs_mut()
-            && index < tabs.list.len()
-        {
-            tabs.active = index;
+    pub(crate) fn go_to_tab(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tabs) = self.tabs_mut() {
+            tabs.show(id);
             self.save_tabs(window, cx);
+            // Not on something that is no longer shown.
             self.focus_tab(window, cx);
         }
     }
 
+    pub(crate) fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tabs) = self.tabs_mut() else {
+            return;
+        };
+        tabs.page = page;
+        if page == Page::Queries && tabs.current().is_none() {
+            return self.new_tab(window, cx);
+        }
+        self.focus_tab(window, cx);
+        cx.notify();
+    }
+
+    /// Goes through the open queries.
     pub(crate) fn next_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tabs) = self.tabs().filter(|tabs| !tabs.list.is_empty()) {
-            let count = tabs.list.len() as isize;
-            let index = (tabs.active as isize + step).rem_euclid(count);
-            self.go_to_tab(index as usize, window, cx);
+        let Some(tabs) = self.tabs().filter(|tabs| tabs.page == Page::Queries) else {
+            return;
+        };
+        let queries = tabs.queries();
+        if let Some(at) = queries.iter().position(|id| Some(*id) == tabs.query) {
+            let index = (at as isize + step).rem_euclid(queries.len() as isize);
+            self.go_to_tab(queries[index as usize], window, cx);
         }
     }
 
@@ -253,18 +438,28 @@ impl Workspace {
             return;
         };
         let closing = tabs.list.iter().filter(|tab| ids.contains(&tab.id));
-        let unsaved: Vec<_> = closing.filter(|tab| tab.unsaved_changes).collect();
+        // The text of a query can be opened again, but not edits in its result.
+        let queries = self.session.as_ref().map(|session| &session.query_tabs);
+        let edited = |tab: &Tab| {
+            let query = queries.and_then(|queries| queries.get(&tab.id));
+            let query = query.is_some_and(|q| q.pending(cx) > 0 || q.transaction.is_some());
+            tab.unsaved_changes || query
+        };
+        let unsaved: Vec<_> = closing.filter(|tab| edited(tab)).collect();
         if !force && !unsaved.is_empty() {
             let (title, message, yes) = match (ids.len(), unsaved.as_slice()) {
                 (1, [tab]) => (
                     format!("Really close {}?", tab.title),
                     "You will lose unsaved changes".to_string(),
-                    "Close Tab",
+                    "Close",
                 ),
                 _ => (
-                    "Close all tabs?".into(),
-                    format!("You have {} unsaved tabs. Are you sure?", unsaved.len()),
-                    "Close Tabs",
+                    "Close all queries?".into(),
+                    format!(
+                        "{} of them have unsaved changes. Are you sure?",
+                        unsaved.len()
+                    ),
+                    "Close All",
                 ),
             };
             let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -278,14 +473,7 @@ impl Workspace {
                 this.close_tabs(ids.clone(), true, window, cx);
             };
             let message = "What it is doing will be stopped";
-            self.confirm(
-                "Really close the tab?",
-                message,
-                "Close Tab",
-                run,
-                window,
-                cx,
-            );
+            self.confirm("Really close it?", message, "Close", run, window, cx);
             return;
         }
         self.write_texts(cx);
@@ -294,19 +482,7 @@ impl Workspace {
             return;
         };
         let tabs = &mut session.tabs;
-        let active = tabs.current().map(|tab| tab.id);
-        let before = tabs.list[..tabs.active.min(tabs.list.len())]
-            .iter()
-            .filter(|tab| !ids.contains(&tab.id))
-            .count();
-        let mut closed = Vec::new();
-        tabs.list.retain(|tab| {
-            let close = ids.contains(&tab.id);
-            if close {
-                closed.push(tab.clone());
-            }
-            !close
-        });
+        let closed = tabs.remove(&ids);
         for id in &ids {
             session.tables.remove(id);
             session.structures.remove(id);
@@ -314,8 +490,6 @@ impl Workspace {
             session.tools.remove(id);
             session.diagrams.remove(id);
         }
-        let still_open = tabs.list.iter().position(|tab| Some(tab.id) == active);
-        tabs.active = still_open.unwrap_or(before);
         let result = match session.connection.id {
             Some(_) => {
                 let ids: Vec<_> = closed.iter().map(|tab| tab.id).collect();
@@ -376,29 +550,51 @@ impl Workspace {
         if let Some(mut tab) = self.check(last, window, cx).flatten() {
             // So that it is written, even at the same place.
             tab.position = 0.;
-            self.open_tab(tab, false, window, cx);
+            self.open_tab(tab, window, cx);
         }
     }
 
-    fn move_tab(&mut self, id: i64, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tabs) = self.tabs_mut() else {
+    fn ask_rename_tab(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self
+            .tabs()
+            .and_then(|tabs| tabs.list.iter().find(|tab| tab.id == id));
+        let Some(title) = tab.map(|tab| tab.title.clone()) else {
             return;
         };
-        let active = tabs.current().map(|tab| tab.id);
-        if let Some(from) = tabs.list.iter().position(|tab| tab.id == id) {
-            let tab = tabs.list.remove(from);
-            tabs.list.insert(to.min(tabs.list.len()), tab);
-            let index = tabs.list.iter().position(|tab| Some(tab.id) == active);
-            tabs.active = index.unwrap_or(0);
-        }
-        self.save_tabs(window, cx);
+        let prompt = Prompt {
+            title: "Rename query".into(),
+            warning: None,
+            label: "Title",
+            input: cx.new(|cx| InputState::new(window, cx).default_value(title)),
+            yes: "Rename",
+            submit: Rc::new(move |this, title, window, cx| {
+                if title.is_empty() {
+                    return Err("Title is required".into());
+                }
+                let tabs = this.tabs_mut().map(|tabs| &mut tabs.list);
+                let tab = tabs.and_then(|tabs| tabs.iter_mut().find(|tab| tab.id == id));
+                if let Some(tab) = tab {
+                    tab.title = title;
+                    // So that it is written, although it did not move.
+                    tab.position = 0.;
+                    this.save_tabs(window, cx);
+                }
+                Ok(())
+            }),
+            other: None,
+            error: None,
+        };
+        self.open_dialog(Dialog::Prompt(prompt), window, cx);
     }
 
-    fn tab_menu(&self, index: usize) -> Vec<Item> {
-        let Some(tabs) = self.tabs() else {
+    /// The menu of an open query.
+    pub(crate) fn tab_menu(&self, id: i64) -> Vec<Item> {
+        let Some(session) = &self.session else {
             return vec![];
         };
-        let tab = tabs.list[index].clone();
+        let Some(tab) = session.tabs.list.iter().find(|tab| tab.id == id) else {
+            return vec![];
+        };
         let close = |label, ids: Vec<i64>| {
             let none = ids.is_empty();
             Item::new(
@@ -409,221 +605,86 @@ impl Workspace {
             )
             .disabled(none)
         };
-        let ids: Vec<_> = tabs.list.iter().map(|tab| tab.id).collect();
-        let others = ids.iter().copied().filter(|id| *id != tab.id).collect();
-        let mut items = vec![
-            close("Close", vec![tab.id]),
-            close("Close Others", others),
-            close("Close All", ids.clone()),
-            close("Close Tabs to Right", ids[index + 1..].to_vec()),
+        let all = session.tabs.queries();
+        let others = all.iter().copied().filter(|other| *other != id).collect();
+        let copy = Tab {
+            id: 0,
+            history_id: None,
+            unsaved_text: match session.query_tabs.get(&id) {
+                Some(query) => Some(query.text.clone()),
+                None => tab.unsaved_text.clone(),
+            },
+            title: format!("{} copy", tab.title),
+            ..tab.clone()
+        };
+        vec![
+            Item::new("Rename", move |this, window, cx| {
+                this.ask_rename_tab(id, window, cx);
+            }),
+            Item::new("Duplicate", move |this, window, cx| {
+                this.open_tab(copy.clone(), window, cx);
+            }),
             Item::separator(),
-        ];
-        if matches!(tab.kind, TabKind::Query | TabKind::Shell) {
-            let copy = Tab {
-                id: 0,
-                saved_query_id: None,
-                history_id: None,
-                unsaved_text: match self
-                    .session
-                    .as_ref()
-                    .and_then(|s| s.query_tabs.get(&tab.id))
-                {
-                    Some(query) => Some(query.text.clone()),
-                    None => tab.unsaved_text.clone(),
-                },
-                unsaved_changes: true,
-                ..tab.clone()
-            };
-            items.push(Item::new("Duplicate", move |this, window, cx| {
-                this.open_tab(copy.clone(), false, window, cx);
-            }));
-        }
-        if let Some(name) = tab.entity {
-            items.push(Item::new("Copy Entity Name", move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(name.clone()));
-            }));
-        }
-        items
+            close("Close", vec![id]),
+            close("Close Others", others),
+            close("Close All", all),
+        ]
     }
 
-    pub(crate) fn render_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(session) = &self.session else {
-            return div().into_any_element();
-        };
-        let theme = theme(cx);
-        let redis = session.connection.kind == ConnectionKind::Redis;
-        let headers: Vec<_> = (0..session.tabs.list.len())
-            .map(|index| self.render_tab(index, cx))
-            .collect();
-        let add = icon_button("add-tab", icons::ADD, "New Tab", 16., cx)
-            .on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx)))
-            .seen();
-        let choose = icon_button("add-tab-menu", icons::ARROW_DROP_DOWN, "More", 16., cx);
-        let choices = move |_: &Self, _: &mut Window, _: &mut Context<Self>| {
-            let item = |label, kind| {
-                Item::new(
-                    label,
-                    move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                        this.new_tab_of(kind, window, cx);
-                    },
-                )
-                .icon(icons::CODE)
-            };
-            let keys = if cfg!(target_os = "macos") {
-                "⌘T"
-            } else {
-                "Ctrl+T"
-            };
-            match redis {
-                true => vec![
-                    item("Add Shell", TabKind::Shell).shortcut(Some(keys.into())),
-                    item("Add Query", TabKind::Query),
-                ],
-                false => vec![item("Add Query", TabKind::Query).shortcut(Some(keys.into()))],
-            }
-        };
+    /// The switch between the two pages.
+    pub(crate) fn render_pages_switch(&self, cx: &mut Context<Self>) -> AnyElement {
+        let page = self.tabs().map(|tabs| tabs.page);
+        let pages = [
+            ("page-table", "Table", Page::Tables),
+            ("page-query", "Query", Page::Queries),
+        ];
+        let pages = pages.map(|(id, name, to)| {
+            pill(id, name, page == Some(to), cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.show_page(to, window, cx);
+                }))
+                .seen()
+        });
         div()
             .flex()
             .flex_none()
-            .items_center()
-            .h(z(38.))
-            .border_b_1()
-            .border_color(Hsla::from(theme.palette.gray.alpha(5)))
-            .bg(Hsla::from(theme.tabs_header_bg))
-            .child(
-                div()
-                    .id("tabs")
-                    .flex()
-                    .h_full()
-                    .min_w(px(0.))
-                    .overflow_x_scroll()
-                    .track_scroll(&self.tab_scroll)
-                    .children(headers),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(z(6.))
-                    .px(z(11.))
-                    .child(add)
-                    // Only Redis has more than one kind.
-                    .children(redis.then(|| self.with_menu("add-tab-menu", choose, choices, cx))),
-            )
+            .h_full()
+            .children(pages)
             .into_any_element()
     }
 
-    fn render_tab(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let theme = theme(cx);
-        let tabs = &self.session.as_ref().expect("connected").tabs;
-        let (tab, active) = (&tabs.list[index], tabs.active == index);
+    /// The name of a tool, and a way back.
+    fn render_tool_bar(&self, tab: &Tab, cx: &mut Context<Self>) -> AnyElement {
         let id = tab.id;
-        let (glyph, color) = tab_icon(tab, theme);
-        let fg = match active {
-            true => theme.tab_active_fg,
-            false => theme.tab_fg,
-        };
-        // Tells the two tabs a table can have apart. `all` says nothing.
-        let scope = match tab.kind {
-            TabKind::TableProperties => Some("structure".to_string()),
-            _ => match tab.title_scope.as_deref() {
-                Some("custom") => Some("filtered".into()),
-                scope => scope.filter(|scope| *scope != "all").map(Into::into),
-            },
-        };
-        let muted = Hsla::from(theme.palette.gray.solid(10));
-        let group = SharedString::from(format!("tab-{index}"));
-        let dragged = DraggedTab {
-            id,
-            title: tab.title.clone().into(),
-        };
-        let line = Hsla::from(theme.palette.primary.solid(9));
-        let hover = Hsla::from(theme.palette.gray.alpha(4));
+        let close = icon_button("close-tool", icons::CLOSE, "Close", 14., cx)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.close_tabs(vec![id], false, window, cx);
+            }))
+            .seen();
         div()
-            .id(("tab", index))
-            .role(Role::Tab)
-            .aria_label(tab.title.clone())
-            .aria_selected(active)
-            .group(group.clone())
             .flex()
             .flex_none()
             .items_center()
-            .relative()
-            .h_full()
-            .max_w(z(260.))
-            .pl(z(4.))
+            .justify_between()
+            .h(z(38.))
+            .pl(z(14.))
             .pr(z(8.))
-            .border_r_1()
-            .border_color(transparent_black())
-            .text_size(r(0.93))
-            .text_color(Hsla::from(fg))
-            .cursor_pointer()
-            .when(!active, |this| this.hover(move |style| style.bg(hover)))
-            .when(active, |this| {
-                let mark = div().absolute().left_0().right_0().bottom_0().h(z(3.));
-                this.child(mark.bg(line))
-            })
+            .border_b_1()
+            .border_color(Hsla::from(theme(cx).palette.gray.alpha(5)))
             .child(
                 div()
-                    .flex()
-                    .flex_none()
-                    .justify_center()
-                    .w(z(29.))
-                    .child(icon(glyph).text_size(z(15.)).text_color(Hsla::from(color))),
-            )
-            .child(div().min_w(px(0.)).truncate().child(tab.title.clone()))
-            .children(scope.map(|scope| {
-                div()
-                    .flex_none()
-                    .ml(z(6.))
-                    .text_size(z(12.))
-                    .text_color(muted)
-                    .child(scope)
-            }))
-            .child(
-                div()
-                    .id(("close-tab", index))
-                    .aria_label("Close Tab")
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(z(20.))
-                    .ml(z(4.))
-                    .rounded(z(4.))
-                    .hover(move |style| style.bg(hover))
-                    .child(match tab.unsaved_changes {
-                        true => icon(icons::FIBER_MANUAL_RECORD).text_size(z(10.)),
-                        false => icon(icons::CLOSE).text_size(z(12.)).when(!active, |this| {
-                            this.invisible().group_hover(group, |style| style.visible())
-                        }),
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.close_tabs(vec![id], false, window, cx);
-                    }))
+                    .id("tool-title")
+                    .aria_label(tab.title.clone())
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(r(0.93))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(tab.title.clone())
                     .seen(),
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.go_to_tab(index, window, cx)))
-            .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if event.is_middle_click() {
-                    this.close_tabs(vec![id], false, window, cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    let items = this.tab_menu(index);
-                    this.open_context_menu(event.position, items, cx);
-                }),
-            )
-            .on_drag(dragged, |tab, _, _, cx| cx.new(|_| tab.clone()))
-            .drag_over::<DraggedTab>(move |style, _, _, _| style.border_color(line))
-            .on_drop(cx.listener(move |this, tab: &DraggedTab, window, cx| {
-                this.move_tab(tab.id, index, window, cx);
-            }))
-            .seen()
+            .child(close)
+            .into_any_element()
     }
 
     /// What the active tab shows.
@@ -638,9 +699,32 @@ impl Workspace {
         if let Some(query) = self.active_query() {
             return self.render_query(query, window, cx);
         }
-        if let Some(structure) = self.active_structure() {
+        if let Some(structure) = self.shown_structure() {
             return self.render_structure(structure, window, cx);
         }
+        let Some(tab) = self.tabs().and_then(Tabs::current) else {
+            return self.render_hints(cx);
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(self.render_tool_bar(tab, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(self.render_tool_content(tab.kind, window, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_tool_content(
+        &self,
+        kind: TabKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some(builder) = self.active_builder() {
             return self.render_builder(builder, window, cx);
         }
@@ -650,19 +734,16 @@ impl Workspace {
         if let Some((id, tool)) = self.active_tool() {
             return self.render_tool(id, tool, window, cx);
         }
-        let Some(tab) = self.tabs().and_then(Tabs::current) else {
-            return self.render_hints(cx);
-        };
         // Only Redis has none of the others.
-        self.render_unsupported(tab.kind, cx)
+        self.render_unsupported(kind, cx)
     }
 
-    /// Shortcuts, shown when no tab is open.
+    /// Shortcuts, shown when nothing is open.
     fn render_hints(&self, cx: &mut Context<Self>) -> AnyElement {
         let hints = vec![
-            ("New Tab", fixed_keys(&["⌘", "T"], &["Ctrl", "T"])),
+            ("New Query", fixed_keys(&["⌘", "T"], &["Ctrl", "T"])),
             (
-                "Reopen Last Closed Tab",
+                "Reopen Last Closed",
                 all_keys("tab.reopenLastClosedTab", cx),
             ),
             (
