@@ -1,0 +1,42 @@
+[package]
+name = "selisik-db"
+description = "Database drivers for Selisik: SQLite, PostgreSQL, MySQL, MariaDB and Redis. Never depends on the UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+deadpool-postgres = { version = "0.15", default-features = false, features = ["rt_tokio_1"] }
+futures-util = "0.3"
+# 0.37.1 cannot check a certificate without also comparing the name of the host.
+# Back to a release once there is one with this commit.
+mysql_async = { git = "https://github.com/blackbeam/mysql_async", rev = "decf39d901a7fbf4f48793037532fe9e0940a334", default-features = false, features = ["default-rustls-ring", "client_ed25519"] }
+redis = { version = "1", default-features = false, features = ["tokio-comp"] }
+rusqlite = { version = "0.44", features = ["backup", "bundled", "fallible_uint", "column_decltype", "column_metadata", "hooks", "limits", "load_extension"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+selisik-core = { path = "../selisik-core" }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+socket2 = "0.6"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-postgres = "0.7"
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26", default-features = false }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+
+[dev-dependencies]
+futures-util = "0.3"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread"] }
+
+# The workspace lints, except that loading a SQLite extension needs `unsafe`.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

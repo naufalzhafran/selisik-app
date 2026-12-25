@@ -1,0 +1,57 @@
+# Installers for macOS, Windows and Linux. Build them with
+#   cargo install cargo-packager --version 0.11.8 --locked
+#   cargo packager --config crates/selisik-app/Packager.toml
+# They end up in target/packages. On macOS, add `--formats app` and then run
+# crates/selisik-app/dmg.sh for the disk image. An AppImage needs FUSE, or
+# APPIMAGE_EXTRACT_AND_RUN=1.
+#
+# The name and identifier differ from the Electron app's, so that both can be
+# installed. At the switch they become "Selisik" and
+# "io.github.naufalzhafran.selisik".
+name = "selisik"
+product-name = "Selisik Native"
+identifier = "io.github.naufalzhafran.selisik.native"
+version = "0.1.0"
+description = "SQL editor and database manager"
+homepage = "https://github.com/naufalzhafran/selisik-app"
+authors = ["Selisik contributors"]
+publisher = "Selisik contributors"
+copyright = "Copyright © 2026 Selisik contributors. GPL-3.0-or-later"
+license-file = "../../LICENSE.md"
+category = "DeveloperTool"
+icons = ["icons/icon.icns", "icons/icon.ico", "icons/32x32.png", "icons/128x128.png", "icons/256x256.png", "icons/512x512.png"]
+before-packaging-command = "cargo build --release --locked -p selisik-app"
+binaries-dir = "../../target/release"
+out-dir = "../../target/packages"
+
+[[binaries]]
+path = "selisik"
+main = true
+
+[[file-associations]]
+extensions = ["db", "sqlite", "sqlite3"]
+name = "SQLite database"
+description = "SQLite database"
+mime-type = "application/vnd.sqlite3"
+role = "editor"
+
+[[deep-link-protocols]]
+schemes = ["postgresql", "postgres", "psql", "mysql", "mariadb", "sqlite", "redis", "rediss"]
+name = "Database URL"
+role = "editor"
+
+[macos]
+minimum-system-version = "12.0"
+# "-" signs without a certificate. The release workflow puts the name of the
+# certificate here if there is one.
+signing-identity = "-"
+entitlements = "entitlements.plist"
+
+[deb]
+package-name = "selisik-native"
+section = "database"
+depends = ["libc6", "libgcc-s1", "libfontconfig1", "libwayland-client0", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libvulkan1"]
+
+[nsis]
+installer-icon = "icons/icon.ico"
+installer-mode = "currentUser"

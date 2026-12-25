@@ -22,9 +22,11 @@ yarn-error.log
 .instant/
 cli.zip
 *.db
+!/crates/selisik-app/assets/demo.db
 *.log
 *.orig
 surreal_data/
 todo.txt
 done.txt
 local.config.ini
+target/

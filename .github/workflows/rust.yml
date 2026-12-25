@@ -1,0 +1,100 @@
+name: Rust
+
+# Checks the native Rust app in crates/. No step opens a window.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST: 1.100.1
+
+jobs:
+  changes:
+    name: Find changes
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.find.outputs.rust }}
+    steps:
+      # Checked here and not with `paths`, so the jobs below can be required.
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          rust=true
+          if [ -n "$PR" ]; then
+            files=$(gh pr diff "$PR" --repo "$REPO" --name-only)
+            if ! grep -qE '^(crates/|Cargo\.|\.github/workflows/rust\.yml)' <<<"$files"; then
+              rust=false
+            fi
+          fi
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # The Vulkan driver draws the offscreen images.
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libasound2-dev libfontconfig-dev libssl-dev \
+            libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev \
+            libvulkan1 mesa-vulkan-drivers
+
+      # Pinned, so a new Rust release can't break unrelated changes.
+      - name: Install Rust
+        run: rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt && rustup default "$RUST"
+        shell: bash
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      # Only the Linux runner has Docker for Linux containers.
+      - name: Test with database servers
+        if: runner.os == 'Linux'
+        run: |
+          crates/selisik-db/tests/databases.sh up
+          cargo test -p selisik-db --locked -- --ignored
+          cargo test -p selisik-app --locked --test screens -- --ignored
+
+      - name: Keep images of the themes and screens
+        if: always() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v5
+        with:
+          name: look-${{ matrix.os }}
+          path: target/look
+          if-no-files-found: ignore

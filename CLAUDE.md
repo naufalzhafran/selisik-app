@@ -13,6 +13,12 @@ Selisik is a cross-platform SQL editor and database manager built with Electron,
 ### Monorepo Structure
 - **`apps/studio/`** - Main Electron application
 - **`apps/ui-kit/`** - Reusable UI components library (`@beekeeperstudio/ui-kit`), a `workspace:*` dependency of studio
+- **`crates/`** - The native Rust app that will replace the Electron app, built in phases (see `RUST_PLAN.md`):
+  `selisik-core` (settings, saved data, importer; never depends on the UI), `selisik-db` (one `Driver` trait, four database drivers), `selisik-ui` (themes, sizes, icons, shared controls) and `selisik-app` (the app: windows, screens, menus).
+  Check with `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`; none open a window.
+  Tests that need a server are ignored: run `crates/selisik-db/tests/databases.sh up`, `cargo test -p selisik-db -- --include-ignored` and `cargo test -p selisik-app --test screens -- --include-ignored`, then `databases.sh down`.
+  The `screens` test clicks through the app offscreen and saves pictures in `target/look/`. Don't run the `selisik` program itself without asking, because it opens a window.
+  Packages: `crates/selisik-app/Packager.toml` says how to build them; `.github/workflows/release.yml` builds them for a tag
 
 ### Technology Stack
 - **Frontend**: Vue.js 2.7, TypeScript, Vuex for state management

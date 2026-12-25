@@ -15,3 +15,10 @@ The Apache Cassandra icon from Simple Icons is licensed under the
 These licenses cover the icon artwork only. The logos themselves remain the
 trademarks of their respective owners, and are used here solely to identify the
 database each connection points to.
+
+## Interface icons
+
+The native app in `crates/` includes
+[Material Icons and Material Symbols](https://fonts.google.com/icons) by Google,
+released under the
+[Apache License 2.0](crates/selisik-ui/assets/fonts/LICENSE-material-icons).

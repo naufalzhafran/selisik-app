@@ -1,0 +1,154 @@
+name: Release
+
+# Builds installers of the native Rust app, and drafts a release for a tag such
+# as v0.1.0. Publishing the draft is a manual step.
+#
+# Without these secrets the installers are built, but not signed:
+#   macOS:   APPLE_CERTIFICATE (.p12, base64), APPLE_CERTIFICATE_PASSWORD,
+#            APPLE_SIGNING_IDENTITY, and to notarize APPLE_ID, APPLE_PASSWORD
+#            (app-specific) and APPLE_TEAM_ID
+#   Windows: WINDOWS_CERTIFICATE (.pfx, base64), WINDOWS_CERTIFICATE_PASSWORD
+
+permissions:
+  contents: read
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST: 1.100.1
+  PACKAGER: 0.11.8
+  CONFIG: crates/selisik-app/Packager.toml
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-15, formats: app }
+          - { name: macos-x64, os: macos-15-intel, formats: app }
+          # The oldest supported Ubuntu, so that it runs on newer ones too.
+          - { name: linux-x64, os: ubuntu-22.04, formats: "deb,appimage" }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, formats: "deb,appimage" }
+          - { name: windows-x64, os: windows-2025, formats: "nsis,wix" }
+          - { name: windows-arm64, os: windows-11-arm, formats: "nsis" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check that the tag has the version of the app
+        if: github.ref_type == 'tag'
+        run: |
+          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" "$CONFIG"
+
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libasound2-dev libfontconfig-dev libssl-dev \
+            libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev
+
+      - name: Install Rust
+        run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the packager
+        run: cargo install cargo-packager --version "$PACKAGER" --locked
+
+      - name: Use the macOS certificate
+        if: runner.os == 'macOS'
+        env:
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [ -n "$IDENTITY" ]; then
+            IDENTITY="$IDENTITY" perl -pi -e 's/^signing-identity = .*/signing-identity = "$ENV{IDENTITY}"/' "$CONFIG"
+          else
+            echo "::warning::No certificate: the app is not signed"
+          fi
+
+      - name: Use the Windows certificate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:CERTIFICATE) {
+            echo "::warning::No certificate: the installers are not signed"
+            exit 0
+          }
+          $file = Join-Path $env:RUNNER_TEMP certificate.pfx
+          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:CERTIFICATE))
+          $password = ConvertTo-SecureString $env:PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate $file -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $file
+          Add-Content $env:CONFIG @"
+
+          [windows]
+          digest-algorithm = "sha256"
+          certificate-thumbprint = "$($certificate.Thumbprint)"
+          timestamp-url = "http://timestamp.digicert.com"
+          "@
+
+      - name: Build
+        env:
+          FORMATS: ${{ matrix.formats }}
+          # The AppImage tools are AppImages, which can't be mounted without FUSE.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # An empty certificate would count as one.
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || unset "$name"
+          done
+          cargo packager --config "$CONFIG" --formats "$FORMATS"
+          if [ "$RUNNER_OS" = macOS ]; then
+            crates/selisik-app/dmg.sh
+          fi
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: selisik-${{ matrix.name }}
+          path: |
+            target/packages/*.dmg
+            target/packages/*.deb
+            target/packages/*.AppImage
+            target/packages/*.exe
+            target/packages/*.msi
+          if-no-files-found: error
+
+  draft:
+    name: Draft the release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: files
+          merge-multiple: true
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files
+          sha256sum -- * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Selisik ${GITHUB_REF_NAME#v}" --generate-notes -- *
