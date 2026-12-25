@@ -1,9 +1,0 @@
-#! /bin/bash
-
-# Selisik post-install: put the `selisik` command on the PATH.
-# (Upstream Beekeeper Studio's script also adds its official package
-# repository; that is intentionally removed in this fork.)
-
-if [ ! -e /usr/bin/selisik ]; then
-  ln -s /opt/selisik/selisik /usr/bin/selisik
-fi

@@ -13,48 +13,44 @@ Linux, licensed under the GPLv3.
 
 ## Supported databases
 
-MySQL, MariaDB, TiDB, StarRocks, PostgreSQL, CockroachDB, Amazon Redshift,
-Greengage, SQLite, SQL Server, Google BigQuery, Redis and Amazon Bedrock.
+PostgreSQL, MySQL, MariaDB, SQLite and Redis.
 
 ## How it differs from Beekeeper Studio
 
+- **A native app.** It is written in Rust with GPUI, instead of Electron. The
+  earlier Electron version is in the git history.
 - **Open source only.** Selisik contains no code from Beekeeper Studio's
-  commercially licensed `src-commercial` directory. The app's startup and
-  connection core were rebuilt from the GPL versions of those files.
+  commercially licensed `src-commercial` directory.
 - **No paid tiers, license keys, trials or upgrade prompts.** Every feature in
   the app is available to everyone.
 - **No connection to Beekeeper Studio's servers.** There are no cloud
-  workspaces or account sign-in, no automatic updates, and plugin listings
-  are read straight from GitHub.
-- **Not included:** drivers for databases whose Beekeeper Studio support is
-  commercial (Oracle, MongoDB, Cassandra, ScyllaDB, ClickHouse, DuckDB,
-  DynamoDB, Firebird, LibSQL, SQL Anywhere, SurrealDB, Trino, Snowflake),
-  importing data from files into tables, database backup and restore, and
-  Azure AD SSO browser sign-in (Azure CLI and service principal sign-in
-  still work).
+  workspaces, account sign-in or automatic updates.
+- **Not included:** other databases, plugins, SSH tunnels, and AWS or Azure
+  sign-in.
 - Its own app ID and data folder, so it can be installed next to Beekeeper
   Studio without the two sharing settings.
 
 ## Building and running it
 
-We use [mise](https://mise.jdx.dev/) to manage tool versions.
+Install [Rust](https://rustup.rs/) 1.100 or newer.
 
 ```bash
 git clone https://github.com/naufalzhafran/selisik-app.git
 cd selisik-app/
 
-mise install   # installs the right Node and pnpm versions
-pnpm install   # installs dependencies
-
-pnpm run bks:dev     # starts the app in development mode
-pnpm run bks:build   # builds installers for your OS into apps/studio/dist_electron
+cargo run --release -p selisik-app   # builds and starts the app
+cargo test --workspace               # runs the tests, without opening a window
 ```
 
-All app code lives in `apps/studio`. Run the unit tests with
-`pnpm run test:unit`.
+On Linux, install the libraries listed in
+[rust.yml](./.github/workflows/rust.yml) first. To build installers, see
+[Packager.toml](./crates/selisik-app/Packager.toml).
 
 There are no prebuilt downloads yet: build the app yourself with the steps
 above.
+
+On its first start, the app copies the connections and queries saved by the
+Electron version, if there are any. The old files are not changed.
 
 ## Contributing
 

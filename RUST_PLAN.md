@@ -1,6 +1,8 @@
 # Selisik in native Rust: phased plan
 
-Status: phases 1 to 7 done, 2026-12-25. Phase 8 is done up to the trial period; see its result.
+Status: phases 1 to 7 done, 2026-12-25. In phase 8 the old code was removed on
+the same day, before the trial period; what is left to do is at the end of its result.
+Paths under `apps/`, `dev/` and `rust-prototype/` below are in git history, up to commit 784bb86.
 CI has not run yet, because nothing is pushed.
 
 ## Goal
@@ -416,13 +418,15 @@ Known limits:
   and another on none, until the server has reorganized its keys. That takes about a second.
 - A public release should include the license texts of the Rust libraries. Not done yet.
 
-To do at the switch, with separate approval:
+Removed on 2026-12-25, with approval: `apps/`, `bin/`, `dev/`, `rust-prototype/`, pnpm, Node and
+their configuration.
+
+Still to do:
 
 - Use the app as the main one for a while
 - Build and start the Windows installers, and sign all packages
 - Rename the package and identifier in `Packager.toml`, and `Selisik Native` in `dmg.sh` and
   `selisik-core/src/paths.rs`, moving the data folder along
-- Remove `apps/`, pnpm and Node, and rewrite `README.md`
 
 ## Order
 

@@ -144,8 +144,7 @@ fn names<'a>(items: impl IntoIterator<Item = &'a Table>) -> Vec<&'a str> {
     items.into_iter().map(|table| table.name.as_str()).collect()
 }
 
-const ORGANIZATIONS: &str =
-    include_str!("../../../../apps/studio/tests/fixtures/organizations-100000.csv");
+const ORGANIZATIONS: &str = include_str!("../organizations-100000.csv");
 
 fn csv_line(line: &str) -> Vec<String> {
     let mut values = vec![String::new()];
