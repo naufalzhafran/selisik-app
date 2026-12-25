@@ -1057,7 +1057,6 @@ impl Workspace {
                     .placeholder("Connection Name")
                     .default_value(name)
             }),
-            color: connection.label_color.clone(),
             remember_password: connection.remember_password,
             folder: connection.folder_id,
             error: None,
@@ -1078,7 +1077,6 @@ impl Workspace {
         }
         let connection = &mut session.connection;
         connection.name = name;
-        connection.label_color = form.color.clone();
         connection.remember_password = form.remember_password;
         connection.folder_id = form.folder;
         let was_saved = connection.id.is_some();

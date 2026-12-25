@@ -61,8 +61,6 @@ pub struct Settings {
     pub hide_results_dropdown: bool,
     /// Table list order: `id` or `name`.
     pub sort_order: String,
-    pub connections_sort_by: String,
-    pub connections_sort_order: SortOrder,
     pub pin_sort_field: String,
     pub pin_sort_order: SortOrder,
     pub last_export_path: String,
@@ -103,8 +101,6 @@ impl Default for Settings {
             dont_confirm_window_close: false,
             hide_results_dropdown: false,
             sort_order: "id".into(),
-            connections_sort_by: "name".into(),
-            connections_sort_order: SortOrder::Asc,
             pin_sort_field: "position".into(),
             pin_sort_order: SortOrder::Asc,
             last_export_path: String::new(),

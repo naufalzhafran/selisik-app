@@ -31,6 +31,7 @@ enum Side {
 pub struct Workspace {
     pub(crate) focus: FocusHandle,
     pub(crate) dialog_focus: FocusHandle,
+    pub(crate) form_focus: FocusHandle,
     pub(crate) library: Library,
     /// Which connections the first screen shows.
     pub(crate) shelf: Shelf,
@@ -111,6 +112,7 @@ impl Workspace {
         let mut workspace = Self {
             focus,
             dialog_focus: cx.focus_handle(),
+            form_focus: cx.focus_handle(),
             library: Library::default(),
             shelf: Shelf::All,
             connection_filter: filter,
@@ -514,18 +516,6 @@ impl Workspace {
                     ),
                 )
         });
-        // In the color of the connection, so that production is hard to miss.
-        let session = self.session.as_ref();
-        let color = session.and_then(|s| label_color(&s.connection.label_color, theme));
-        let mark = color.map(|color| {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(z(3.))
-                .bg(Hsla::from(color))
-        });
         div()
             .id("titlebar")
             .relative()
@@ -550,23 +540,13 @@ impl Workspace {
             .children(app_menu)
             .child(middle)
             .children(controls)
-            .children(mark)
             .into_any_element()
     }
 
     fn render_start(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme(cx);
         let size = State::get(cx).settings().connections_sidebar_size as f32;
-        let main = match &self.form {
-            Some(_) => div()
-                .id("connection-main")
-                .size_full()
-                .px(r(0.8))
-                .overflow_y_scroll()
-                .child(self.render_form(window, cx))
-                .seen(),
-            None => self.render_home(window, cx),
-        };
+        let main = self.render_home(window, cx);
         div()
             .flex()
             .flex_1()

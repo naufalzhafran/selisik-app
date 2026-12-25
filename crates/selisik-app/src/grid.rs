@@ -638,7 +638,7 @@ impl Grid {
         let shown = self.columns.iter().find(|shown| shown.index == column);
         let marked = shown.is_some_and(|shown| shown.mark != Mark::None);
         // Next to the name: the sort button, the type and the key icon.
-        let mut header = measure(info.name.clone(), &bold, 12.) + 40.;
+        let mut header = measure(info.name.clone(), &bold, 12.) + 43.;
         if self.types && !info.data_type.is_empty() {
             header += measure(info.data_type.clone(), &font, 11.) + 6.;
         }
@@ -736,6 +736,20 @@ impl Grid {
         }
     }
 
+    /// Selects nothing.
+    pub fn deselect(&mut self, cx: &mut Context<Self>) {
+        if !self.areas.is_empty() {
+            self.drag = None;
+            self.areas.clear();
+            cx.emit(GridEvent::Selected);
+            cx.notify();
+        }
+    }
+
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
     fn select(&mut self, to: Place, extend: bool, add: bool, cx: &mut Context<Self>) {
         let Some((row, column)) = self.last() else {
             return;
@@ -749,6 +763,15 @@ impl Grid {
     }
 
     fn put_area(&mut self, area: Area, extend: bool, add: bool, cx: &mut Context<Self>) {
+        // What is added a second time goes away.
+        let old = self.areas.iter().position(|old| *old == area);
+        if let Some(old) = old.filter(|_| add && !extend) {
+            self.drag = None;
+            self.areas.remove(old);
+            cx.emit(GridEvent::Selected);
+            cx.notify();
+            return;
+        }
         if self.areas.last() == Some(&area) && !add {
             self.areas = vec![area];
             cx.notify();
@@ -777,6 +800,11 @@ impl Grid {
             head: (row, last),
         };
         self.put_area(area, extend, add, cx);
+    }
+
+    /// Clicking the only selected row or column again deselects it.
+    fn is_only(&self, anchor: Place, head: Place) -> bool {
+        self.areas == [Area { anchor, head }]
     }
 
     fn select_columns(&mut self, place: usize, extend: bool, add: bool, cx: &mut Context<Self>) {
@@ -840,6 +868,8 @@ impl Grid {
         let Some((row, place)) = hit.filter(|_| self.on_rows(event.position, window)) else {
             if event.button == MouseButton::Right {
                 cx.emit(GridEvent::Menu(Target::Empty, event.position));
+            } else {
+                self.deselect(cx);
             }
             return;
         };
@@ -875,6 +905,14 @@ impl Grid {
                     self.drag = None;
                     self.edit(None, window, cx);
                 }
+            }
+            None if !extend
+                && !add
+                && self
+                    .last()
+                    .is_some_and(|last| self.is_only((row, 0), (row, last.1))) =>
+            {
+                self.deselect(cx);
             }
             None => {
                 self.drag = Some(Drag::Rows);
@@ -969,7 +1007,16 @@ impl Grid {
             }
             return;
         }
-        let (Some(last), Some(area)) = (self.last(), self.areas.last().copied()) else {
+        let Some(last) = self.last() else {
+            return;
+        };
+        let Some(area) = self.areas.last().copied() else {
+            // The arrow keys start again at the first cell.
+            if matches!(key.key.as_str(), "up" | "down" | "left" | "right") {
+                self.select((0, 0), false, false, cx);
+                self.reveal((0, 0), window);
+                cx.stop_propagation();
+            }
             return;
         };
         let (row, column) = area.head;
@@ -1347,7 +1394,7 @@ impl Grid {
                     .h_full()
                     .flex()
                     .items_center()
-                    .pl(z(8.))
+                    .pl(z(PADDING))
                     .pr(z(4.))
                     .border_r_1()
                     .border_color(line)
@@ -1411,7 +1458,12 @@ impl Grid {
                         this.leave_editor(window, cx);
                         this.focus.focus(window, cx);
                         let modifiers = event.modifiers();
-                        this.select_columns(place, modifiers.shift, modifiers.secondary(cx), cx);
+                        let (extend, add) = (modifiers.shift, modifiers.secondary(cx));
+                        let last = this.last().map_or(0, |last| last.0);
+                        match !extend && !add && this.is_only((0, place), (last, place)) {
+                            true => this.deselect(cx),
+                            false => this.select_columns(place, extend, add, cx),
+                        }
                     }))
                     .on_drag(dragged, |column, _, _, cx| cx.new(|_| column.clone()))
                     .drag_over::<DraggedColumn>(move |style, column, _, _| {
@@ -1667,6 +1719,7 @@ impl Grid {
                     .justify_center()
                     .size_full()
                     .border_r_1()
+                    .border_b_1()
                     .border_color(line)
                     .text_size(z(12.))
                     .text_color(Hsla::from(fg))
@@ -1686,7 +1739,11 @@ impl Grid {
             .child(
                 div()
                     .absolute()
-                    .inset_0()
+                    .top_0()
+                    .left_0()
+                    .h_full()
+                    // Ends with the last column.
+                    .w(z(edges[edges.len() - 1] - offset))
                     .border_b_1()
                     .border_color(line)
                     .bg(Hsla::from(bg)),
@@ -1703,8 +1760,11 @@ impl Grid {
             .rows
             .iter()
             .position(|row| row.id == editing.row)?;
-        let mut visible = self.visible();
-        let place = visible.position(|column| column.index == editing.column)?;
+        let visible = self.visible();
+        let (place, column) = visible
+            .enumerate()
+            .find(|(_, column)| column.index == editing.column)?;
+        let right = column.right;
         let theme = theme(cx);
         let edges = self.edges();
         let offset = f32::from(self.sideways.0.offset.get()) / zoom;
@@ -1728,7 +1788,7 @@ impl Grid {
             .on_action(cx.listener(|this, _: &EditPrevious, window, cx| {
                 this.end_and_step(0, -1, window, cx);
             }));
-        let line = Hsla::from(theme.app_fg);
+        let line = Hsla::from(theme.table_range_border);
         Some(match &editing.editor {
             Editor::Line(input, null) => {
                 let nullable = self.sheet.columns[editing.column].nullable;
@@ -1762,9 +1822,14 @@ impl Grid {
                     .items_center()
                     .w(z(width))
                     .h(z(ROW))
-                    .pr(z(4.))
+                    // The button is on the side where the text doesn't start.
+                    .when(right, |this| this.flex_row_reverse())
+                    .when(clear.is_some(), |this| match right {
+                        true => this.pl(z(2.)),
+                        false => this.pr(z(4.)),
+                    })
                     .bg(Hsla::from(theme.table_bg))
-                    .border_b_1()
+                    .border_1()
                     .border_color(line)
                     .child(
                         Input::new(input)
@@ -1772,7 +1837,14 @@ impl Grid {
                             .bordered(false)
                             .focus_bordered(false)
                             .flex_1()
-                            .px(z(PADDING))
+                            // The border takes the rest, so that the text stays in place.
+                            .px(z(PADDING - 1.))
+                            .when(clear.is_some(), |this| match right {
+                                true => this.pl(z(2.)),
+                                false => this.pr(z(2.)),
+                            })
+                            .when(right, |this| this.text_right())
+                            .text_color(Hsla::from(theme.table_cell_fg))
                             .text_size(z(12.)),
                     )
                     .children(clear)

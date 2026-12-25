@@ -1,7 +1,6 @@
 //! The first screen: where to look at the left, and connections as cards.
 
 use crate::connections::MoveTarget;
-use crate::overlay::{Item, kind_name};
 use crate::text::{short_folder, time_ago};
 use crate::tree::heading;
 use crate::{State, Workspace, start};
@@ -62,14 +61,14 @@ impl Section {
 }
 
 /// The colors of the first screen, where cards are lighter than what is behind.
-struct Colors {
-    back: Hsla,
-    card: Hsla,
-    top: Hsla,
+pub(crate) struct Colors {
+    pub back: Hsla,
+    pub card: Hsla,
+    pub top: Hsla,
 }
 
 impl Colors {
-    fn new(theme: &Theme) -> Self {
+    pub fn new(theme: &Theme) -> Self {
         let app = Hsla::from(theme.app_bg);
         match app.l < 0.5 {
             true => Self {
@@ -96,6 +95,21 @@ fn brand(kind: ConnectionKind) -> Hsla {
         ConnectionKind::Redis => 0xd33a2c,
     };
     rgb(color).into()
+}
+
+/// The logo of a database type on its color.
+pub(crate) fn kind_picture(kind: ConnectionKind, size: f32) -> Div {
+    let logo = icons::database(kind.id()).unwrap_or(icons::DATABASE);
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(z(size))
+        .rounded(z(10.))
+        .bg(brand(kind))
+        .child(image_icon(logo, size * 0.57, white()))
 }
 
 impl Workspace {
@@ -217,6 +231,19 @@ impl Workspace {
         .collect()
     }
 
+    /// The connection for a URL or a path that was entered, or what is wrong
+    /// with it. None for other text, which is searched.
+    fn address(&self, cx: &App) -> Option<Result<SavedConnection, String>> {
+        let text = self.connection_filter.read(cx).value();
+        let text = text.trim();
+        let path = Path::new(text);
+        if text.contains("://") || path.is_file() && path.is_absolute() {
+            return Some(start::target(text));
+        }
+        path.is_absolute()
+            .then(|| Err(format!("No file at {text}")))
+    }
+
     /// What the button next to the search opens: the address that was entered,
     /// or the only connection that was found.
     fn search_target(&self, cx: &App) -> Option<SavedConnection> {
@@ -225,9 +252,8 @@ impl Workspace {
         if text.is_empty() {
             return None;
         }
-        let path = Path::new(text);
-        if text.contains("://") || (path.is_absolute() && path.is_file()) {
-            return start::target(text).ok();
+        if let Some(address) = self.address(cx) {
+            return address.ok();
         }
         let mut found = self.found(text);
         match found.len() {
@@ -242,6 +268,22 @@ impl Workspace {
                 input.set_value("", window, cx);
             });
             self.connect(connection, window, cx);
+        } else if let Some(Err(problem)) = self.address(cx) {
+            self.toast(Tone::Danger, problem, window, cx);
+        }
+    }
+
+    /// Opens an address in the form, where it can be named and saved.
+    fn edit_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Ok(connection)) = self.address(cx) {
+            self.connection_filter.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+            });
+            let connection = SavedConnection {
+                folder_id: self.open_folder(),
+                ..connection
+            };
+            self.edit(connection, window, cx);
         }
     }
 
@@ -475,16 +517,31 @@ impl Workspace {
     fn render_search(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let input = &self.connection_filter;
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        let ready = !self.connecting && self.search_target(cx).is_some();
-        let (label, kind) = match (self.connecting, ready) {
-            (true, _) => ("Connecting", ButtonKind::Flat),
-            (_, true) => ("Connect", ButtonKind::Primary),
-            _ => ("Connect", ButtonKind::Flat),
+        // One button: for what was entered, or else for a new connection.
+        let folder = self.open_folder();
+        let main = if self.connecting {
+            Some(button("connect-found", "Connecting", ButtonKind::Flat, cx).opacity(0.5))
+        } else if self.search_target(cx).is_some() {
+            let connect = button("connect-found", "Connect", ButtonKind::Primary, cx)
+                .on_click(cx.listener(|this, _, window, cx| this.connect_found(window, cx)));
+            Some(connect)
+        } else if self.selected.is_empty() {
+            let kind = ButtonKind::Primary;
+            let new = icon_text_button("new-connection", icons::ADD, "New Connection", kind, cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.new_connection(folder, window, cx);
+                }));
+            Some(new)
+        } else {
+            None
         };
-        let connect = button("connect-found", label, kind, cx)
-            .when(!ready, |this| this.opacity(0.5))
-            .on_click(cx.listener(|this, _, window, cx| this.connect_found(window, cx)))
-            .seen();
+        let is_address = !self.connecting && matches!(self.address(cx), Some(Ok(_)));
+        let edit = is_address.then(|| {
+            button("edit-address", "Edit details", ButtonKind::Flat, cx)
+                .mr(z(6.))
+                .on_click(cx.listener(|this, _, window, cx| this.edit_address(window, cx)))
+                .seen()
+        });
         field_frame(focused, cx)
             .id("connection-filter")
             .h(z(40.))
@@ -497,94 +554,34 @@ impl Workspace {
                     .text_color(Hsla::from(theme(cx).palette.gray.solid(10))),
             )
             .child(bare_input(input).text_size(r(1.)))
-            .child(connect)
+            .children(edit)
+            .children(main.map(|main| main.seen()))
             .seen()
     }
 
-    fn render_actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let folder = self.open_folder();
-        let new = icon_text_button(
-            "new-connection",
-            icons::ADD,
-            "New Connection",
-            ButtonKind::Primary,
-            cx,
-        )
-        .rounded_r_none()
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.new_connection(folder, window, cx);
-        }))
-        .seen();
-        let types = button("new-connection-type", "", ButtonKind::Primary, cx)
-            .aria_label("Connection Types")
-            .min_w(px(0.))
-            .px(z(5.))
-            .ml(px(1.))
-            .rounded_l_none()
-            .child(icon(icons::EXPAND_MORE).text_size(z(17.)));
-        let kinds = move |_: &Self, _: &mut Window, _: &mut Context<Self>| {
-            let kinds = ConnectionKind::ALL.into_iter();
-            kinds
-                .map(|kind| {
-                    Item::new(
-                        kind_name(kind),
-                        move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                            this.new_in_folder = folder;
-                            this.choose_kind(kind, window, cx);
-                        },
-                    )
-                })
-                .collect()
-        };
-        let link = icon(icons::LINK).text_size(z(18.));
-        let import = toolbar_text_button("import-url", link, "Import from URL", cx)
-            .on_click(cx.listener(|this, _, window, cx| this.ask_import_url(window, cx)))
+    /// What can be done with the selected connections.
+    fn render_selected(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let count = self.selected.len();
+        if count == 0 {
+            return None;
+        }
+        let cancel = button("select-none", "Cancel", ButtonKind::Flat, cx)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.selected.clear();
+                cx.notify();
+            }))
             .seen();
-        let end = match self.selected.len() {
-            0 => {
-                let sort = icon_button("sort-connections", icons::SORT, "Sort By", 19., cx);
-                let items =
-                    |this: &Self, _: &mut Window, cx: &mut Context<Self>| this.sort_items(cx);
-                let refresh =
-                    icon_button("refresh-connections", icons::REFRESH, "Refresh", 19., cx)
-                        .on_click(cx.listener(|_, _, _, cx| State::library_changed(cx)))
-                        .seen();
-                div()
-                    .child(self.with_menu("sort-connections", sort, items, cx))
-                    .child(refresh)
-            }
-            count => {
-                let cancel = button("select-none", "Cancel", ButtonKind::Flat, cx)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.selected.clear();
-                        cx.notify();
-                    }))
-                    .seen();
-                let remove = button("remove-selected", "Delete", ButtonKind::Danger, cx)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.ask_delete_selected(window, cx);
-                    }))
-                    .seen();
-                div()
-                    .child(format!("{count} selected"))
-                    .child(cancel)
-                    .child(remove)
-            }
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(z(12.))
-            .child(div().flex().flex_none().child(new).child(self.with_menu(
-                "new-connection-type",
-                types,
-                kinds,
-                cx,
-            )))
-            .child(import)
-            .child(div().flex_1())
-            .child(end.flex().flex_none().items_center().gap(z(8.)))
-            .into_any_element()
+        let remove = button("remove-selected", "Delete", ButtonKind::Danger, cx)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.ask_delete_selected(window, cx);
+            }))
+            .seen();
+        let row = div().flex().flex_none().items_center().gap(z(8.));
+        Some(
+            row.child(format!("{count} selected"))
+                .child(cancel)
+                .child(remove),
+        )
     }
 
     /// As many cards next to each other as fit.
@@ -624,16 +621,21 @@ impl Workspace {
             .child(
                 div()
                     .flex()
-                    .flex_col()
                     .flex_none()
+                    .items_center()
                     .gap(z(12.))
                     .px(z(MARGIN))
                     .py(z(12.))
                     .bg(colors.top)
                     .border_b_1()
                     .border_color(line)
-                    .child(self.render_search(window, cx))
-                    .child(self.render_actions(cx)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(self.render_search(window, cx)),
+                    )
+                    .children(self.render_selected(cx)),
             )
             .child(
                 div()
@@ -654,17 +656,26 @@ impl Workspace {
     fn render_empty(&self, term: &str, colors: &Colors, cx: &mut Context<Self>) -> AnyElement {
         let theme = theme(cx);
         let gray = &theme.palette.gray;
+        let problem = match self.address(cx) {
+            Some(Err(problem)) => Some(SharedString::from(problem)),
+            _ => None,
+        };
         let (title, hint): (SharedString, &str) = match self.shelf {
-            _ if !term.is_empty() && self.search_target(cx).is_some() => {
-                ("New address".into(), "Connect opens it without saving it.")
-            }
+            _ if problem.is_some() => (
+                problem.unwrap_or_default(),
+                "URLs of PostgreSQL, MySQL, MariaDB, Redis and SQLite can be opened, and paths of SQLite files.",
+            ),
+            _ if !term.is_empty() && self.search_target(cx).is_some() => (
+                "New address".into(),
+                "Connect opens it without saving it. Edit details opens the form, to name and save it.",
+            ),
             _ if !term.is_empty() => (
                 "No results".into(),
                 "Names and addresses are searched. A URL or the path of a SQLite file can be opened directly.",
             ),
             Shelf::All => (
                 "No connections yet".into(),
-                "Add a connection, import one from a URL, or drop a SQLite file here.",
+                "Add a connection, enter a URL or file path above, or drop a SQLite file here.",
             ),
             Shelf::Pinned => (
                 "No pinned connections".into(),
@@ -829,32 +840,7 @@ impl Workspace {
                 }))
                 .seen()
         });
-        let mark = label_color(&connection.label_color, theme).map(|color| {
-            div()
-                .absolute()
-                .right(z(-3.))
-                .bottom(z(-3.))
-                .size(z(13.))
-                .rounded_full()
-                .border_2()
-                .border_color(colors.card)
-                .bg(Hsla::from(color))
-        });
-        let picture = div()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(z(42.))
-            .rounded(z(10.))
-            .bg(brand(connection.kind))
-            .child(image_icon(
-                icons::database(connection.kind.id()).unwrap_or(icons::DATABASE),
-                24.,
-                white(),
-            ))
-            .children(mark);
+        let picture = kind_picture(connection.kind, 42.);
         let target = MoveTarget::Connection {
             id: saved.unwrap_or_default(),
             name: name.clone(),

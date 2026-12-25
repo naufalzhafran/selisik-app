@@ -8,7 +8,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use selisik_core::connection::{ConnectionKind, SavedConnection};
 use selisik_core::library::{Folder, FolderKind, RecentConnection};
-use selisik_core::settings::SortOrder;
 use selisik_ui::controls::*;
 use selisik_ui::theme;
 use std::rc::Rc;
@@ -275,66 +274,6 @@ impl Workspace {
         self.toast(Tone::Success, text, window, cx);
     }
 
-    fn sort_connections(
-        &mut self,
-        by: &'static str,
-        order: SortOrder,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        State::update_settings(cx, |settings| {
-            settings.connections_sort_by = by.into();
-            settings.connections_sort_order = order;
-        });
-        let before: Vec<_> = self.placement();
-        let mut sorted = self.library.connections.clone();
-        match by {
-            "labelColor" => sorted.sort_by_key(|c| {
-                LABEL_COLORS
-                    .iter()
-                    .position(|color| *color == c.label_color)
-            }),
-            "createdAt" => sorted.sort_by_key(|c| c.id),
-            "connectionType" => sorted.sort_by_key(|c| c.kind.id()),
-            _ => sorted.sort_by_key(|c| c.display_name().to_lowercase()),
-        }
-        if order == SortOrder::Desc {
-            sorted.reverse();
-        }
-        self.library.connections = sorted;
-        let after = self.placement();
-        self.place(&after, window, cx);
-        let name = SORTS
-            .iter()
-            .find(|(id, _)| *id == by)
-            .map_or("", |(_, name)| name);
-        let undo: crate::overlay::Run =
-            Rc::new(move |this, window, cx| this.place(&before, window, cx));
-        let text = format!("Connections reordered by {name}");
-        self.toast_with(Tone::Success, text, vec![("Undo", undo)], window, cx);
-    }
-
-    /// Every folder with its connections, in order.
-    fn placement(&self) -> Vec<(Option<i64>, Vec<i64>)> {
-        let folders = self.library.folders.iter().map(|folder| Some(folder.id));
-        let folders = folders.chain([None]);
-        folders
-            .map(|folder| (folder, self.ids_in(folder)))
-            .collect()
-    }
-
-    fn place(
-        &mut self,
-        order: &[(Option<i64>, Vec<i64>)],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let database = &State::get(cx).database;
-        let mut order = order.iter();
-        let result = order.try_for_each(|(folder, ids)| database.place_connections(ids, *folder));
-        self.library_result(result, window, cx);
-    }
-
     pub(crate) fn new_folder(
         &mut self,
         parent: Option<i64>,
@@ -538,42 +477,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The ways to sort, for a menu.
-    pub(crate) fn sort_items(&self, cx: &App) -> Vec<Item> {
-        let settings = State::get(cx).settings();
-        let (current, order) = (
-            settings.connections_sort_by.clone(),
-            settings.connections_sort_order,
-        );
-        let mut items = vec![Item::heading("Sort by")];
-        items.extend(SORTS.into_iter().map(|(id, name)| {
-            Item::new(
-                name,
-                move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                    this.sort_connections(id, order, window, cx);
-                },
-            )
-            .checked(current == id)
-        }));
-        items.push(Item::separator());
-        let by = SORTS
-            .iter()
-            .find(|(id, _)| *id == current)
-            .map_or("name", |(id, _)| id);
-        for (name, new) in [
-            ("Ascending", SortOrder::Asc),
-            ("Descending", SortOrder::Desc),
-        ] {
-            items.push(
-                Item::new(name, move |this, window, cx| {
-                    this.sort_connections(by, new, window, cx);
-                })
-                .checked(order == new),
-            );
-        }
-        items
-    }
-
     pub(crate) fn name_or_input(&self, target: &MoveTarget, name: String) -> AnyElement {
         match &self.renaming {
             Some(renaming) if renaming.target == *target => {
@@ -583,14 +486,6 @@ impl Workspace {
         }
     }
 }
-
-/// Stored names, and those to show.
-const SORTS: [(&str, &str); 4] = [
-    ("labelColor", "Color"),
-    ("createdAt", "Created"),
-    ("name", "Name"),
-    ("connectionType", "Type"),
-];
 
 fn rename_item(target: &MoveTarget) -> Item {
     let target = target.clone();

@@ -396,8 +396,8 @@ pub(crate) fn init(cx: &mut App) {
         "escape" => Cancel, Some(DIALOG);
         "enter" => Accept, Some(DIALOG);
         "enter" => Accept, Some("SelisikDialog > Input");
-        "up" => SelectUp, Some("SelisikDialog > Input");
-        "down" => SelectDown, Some("SelisikDialog > Input");
+        "up" => SelectUp, Some(DIALOG);
+        "down" => SelectDown, Some(DIALOG);
         "enter" => input::Enter { secondary: false, shift: false }, Some(TEXT);
         "up" => input::MoveUp, Some(TEXT);
         "down" => input::MoveDown, Some(TEXT);

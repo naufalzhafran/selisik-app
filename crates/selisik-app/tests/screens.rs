@@ -96,6 +96,13 @@ mod screens {
             result.unwrap()
         }
 
+        fn resize(&mut self, width: Pixels, height: Pixels) {
+            self.with(|window, _| window.resize(size(width, height)));
+            // The headless window does not report it.
+            self.with(|window, cx| window.bounds_changed(cx));
+            self.frame();
+        }
+
         fn frame(&mut self) {
             self.with(|window, cx| window.render_frame(cx));
         }
@@ -183,7 +190,11 @@ mod screens {
             for lines in [0., -100., 100.] {
                 if lines != 0. {
                     let delta = ScrollDelta::Lines(point(0., lines));
-                    self.with(|window, cx| window.scroll("connection-main", delta, cx));
+                    self.with(|window, cx| {
+                        let form = window.try_find("form-main").is_some();
+                        let id = if form { "form-main" } else { "connection-main" };
+                        window.scroll(id, delta, cx);
+                    });
                 }
                 self.frame();
                 let id = id.clone();
@@ -315,12 +326,11 @@ mod screens {
     }
 
     fn new_connection(screen: &mut Screen, kind: &str) {
-        if screen.shows("All connections") {
-            screen.click_id("all-connections");
+        if screen.shows("Connection Type") {
+            screen.click_id("close-form");
         }
         screen.click_id("new-connection");
         screen.click(kind);
-        screen.click("Next");
     }
 
     /// The first start, and opening a file.
@@ -357,7 +367,15 @@ mod screens {
         screen.shot("home-empty");
         screen.click_id("new-connection");
         screen.shot("types");
+        // The arrow keys and Enter choose as well.
+        screen.press("down");
+        screen.press("enter");
+        // Only MySQL and MariaDB have it, and MySQL is second in the list.
+        screen.has("Enable Cleartext Plugin");
+        screen.click_id("connection-type");
+        screen.shot("types-change");
         screen.press("escape");
+        screen.click_id("close-form");
         screen.has("New Connection");
 
         for kind in ["PostgreSQL", "MySQL", "MariaDB", "SQLite", "Redis"] {
@@ -367,6 +385,26 @@ mod screens {
         new_connection(&mut screen, "PostgreSQL");
         screen.click_id("ssl");
         screen.shot("form-ssl");
+        screen.click_id("mode-socket");
+        screen.has("Socket");
+        screen.with(|_, cx| {
+            State::update_settings(cx, |settings| settings.appearance = Mode::Dark);
+        });
+        screen.resize(px(800.), px(600.));
+        screen.shot("form-narrow-dark");
+        screen.resize(px(1200.), px(800.));
+        screen.with(|_, cx| {
+            State::update_settings(cx, |settings| settings.appearance = Mode::Light);
+        });
+        screen.click_id("mode-host");
+        // The type can be left as it is, and Escape closes the form.
+        screen.click_id("connection-type");
+        screen.press("escape");
+        screen.has("Connection Type");
+        screen.press("escape");
+        screen.has_not("Connection Type");
+        new_connection(&mut screen, "PostgreSQL");
+        screen.click_id("ssl");
 
         // A name is needed to save.
         screen.click_id("save");
@@ -379,8 +417,6 @@ mod screens {
         screen.fill("user", "ada");
         screen.fill("password", "secret");
         screen.fill("name", "Shop production");
-        screen.reveal(&"color-red".into());
-        screen.click("red");
         screen.click_id("save");
         screen.has("Connection Saved");
         screen.later();
@@ -390,25 +426,29 @@ mod screens {
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].host.as_deref(), Some("db.example.com"));
         assert_eq!(saved[0].password.as_deref(), Some("secret"));
-        assert_eq!(saved[0].label_color, "red");
         assert!(saved[0].ssl);
 
         // From a URL.
-        screen.click_id("all-connections");
-        screen.click_id("import-url");
-        screen.typed("oracle://localhost");
+        screen.click_id("close-form");
+        screen.fill("connection-filter", "oracle://localhost");
+        screen.has_not("Edit details");
         screen.press("enter");
-        screen.shot("import-url");
-        screen.press("mod-a");
-        screen.typed("mysql://root@localhost:3307/shop");
+        screen.wait_status("Unable to determine database type");
+        screen.shot("bad-url");
+        screen.fill("connection-filter", "/nowhere/shop.db");
         screen.press("enter");
+        screen.wait_status("No file at /nowhere/shop.db");
+        screen.later();
+        screen.fill("connection-filter", "mysql://root@localhost:3307/shop");
+        screen.shot("url");
+        screen.click("Edit details");
         screen.fill("name", "Shop test");
         screen.click_id("save");
         let all = screen.with(|_, cx| State::get(cx).database.connections().unwrap());
         let test = all.iter().find(|c| c.name == "Shop test").unwrap();
         assert_eq!(test.kind, ConnectionKind::Mysql);
         assert_eq!(test.port, Some(3307));
-        screen.click_id("all-connections");
+        screen.click_id("close-form");
 
         // Folders, pins and names.
         screen.click_id("new-folder");
@@ -459,6 +499,48 @@ mod screens {
         });
         assert_eq!(library.0, [saved[0].id.unwrap()]);
 
+        // Several are selected with a key held down.
+        for id in [saved[0].id.unwrap(), test_id.unwrap()] {
+            screen.with(|window, cx| {
+                let row = window.find(("saved-row", id as usize * 2));
+                let position = row.bounds().center();
+                let modifiers = Modifiers::secondary_key(cx);
+                window.dispatch_event(
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers,
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers,
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+            });
+            screen.frame();
+        }
+        screen.has("Delete");
+        screen.has_not("New Connection");
+        screen.shot("selected");
+        screen.click_id("select-none");
+        screen.has("New Connection");
+
+        // The smallest window.
+        screen.resize(px(800.), px(600.));
+        screen.fill("connection-filter", "mysql://root@localhost:3307/shop");
+        screen.shot("narrow");
+        screen.fill("connection-filter", "");
+        screen.resize(px(1200.), px(800.));
+        screen.frame();
+
         // What the sidebar chooses, and the search.
         screen.click_id("shelf-pinned");
         screen.has("Shop production");
@@ -474,18 +556,16 @@ mod screens {
         screen.fill("connection-filter", "3307");
         screen.has("Shop test");
         screen.has_not("Shop production");
+        // The same button opens the only one that was found.
+        screen.has("Connect");
+        screen.has_not("New Connection");
         screen.shot("search");
         screen.fill("connection-filter", "nothing like it");
         screen.press("enter");
-        screen.has_not("All connections");
+        screen.has_not("Connection Type");
         screen.shot("search-nothing");
+        screen.has("New Connection");
         screen.click_id("shelf-all");
-        // The type can be chosen directly.
-        screen.click_id("new-connection-type");
-        screen.shot("new-types");
-        screen.click("Redis");
-        screen.has("All connections");
-        screen.click_id("all-connections");
         let moved = library.1.iter().find(|c| c.name == "Shop test").unwrap();
         assert!(moved.folder_id.is_some());
 
@@ -494,21 +574,7 @@ mod screens {
         screen.with(|window, cx| window.right_click(row, cx));
         screen.click("Delete");
         screen.shot("delete");
-        screen.click_id("dialog-accept");
-        screen.has_not("Shop test");
-
-        // A failed connection is explained in the form.
-        screen.click_id("new-connection");
-        screen.click("PostgreSQL");
-        screen.click("Next");
-        screen.fill("host", "127.0.0.1");
-        screen.fill("port", "1");
-        screen.click_id("connect");
-        screen.wait("Error establishing a connection");
-        screen.shot("failed");
-
-        // Many cards, also with a dark theme.
-        screen.later();
+        // Deleting reads the list again, with these.
         screen.with(|_, cx| {
             let database = &State::get(cx).database;
             for (kind, name) in [
@@ -530,8 +596,21 @@ mod screens {
                 database.save_connection(&connection).unwrap();
             }
         });
-        screen.click_id("all-connections");
-        screen.click_id("refresh-connections");
+        screen.click_id("dialog-accept");
+        screen.has_not("Shop test");
+
+        // A failed connection is explained in the form.
+        screen.click_id("new-connection");
+        screen.click("PostgreSQL");
+        screen.fill("host", "127.0.0.1");
+        screen.fill("port", "1");
+        screen.click_id("connect");
+        screen.wait("Error establishing a connection");
+        screen.shot("failed");
+
+        // Many cards, also with a dark theme.
+        screen.later();
+        screen.click_id("close-form");
         screen.has("Warehouse");
         screen.hover("Warehouse");
         screen.shot("many");
@@ -549,8 +628,6 @@ mod screens {
         screen.click_id("test");
         screen.wait("Connection looks good!");
         screen.fill("name", "Shop");
-        screen.reveal(&"color-blue".into());
-        screen.click("blue");
         screen.click_id("save");
         screen.click_id("connect");
         screen.wait("customers");
@@ -800,6 +877,11 @@ mod screens {
         screen.press("enter");
         screen.has("Apply");
         screen.has("Ada L.");
+        // A value on the right stays there.
+        let born = screen.cell(1, 3, 6);
+        screen.double_click_id(("cell", born));
+        screen.shot("editing-right");
+        screen.press("escape");
         screen.cell(1, 2, 6);
         screen.right_click("New York");
         screen.shot("cell-menu");
@@ -946,6 +1028,33 @@ mod screens {
             screen.copied().starts_with("insert into") || screen.copied().starts_with("INSERT")
         );
         println!("  {}", screen.copied());
+
+        // A click on a selected column, Escape and the empty space deselect.
+        let selected = |screen: &mut Screen| {
+            screen.with(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("none".into())));
+            screen.press("mod-c");
+            screen.copied()
+        };
+        let column = ("column", 1_usize);
+        screen.click_id(column);
+        assert!(selected(&mut screen).starts_with("Ada L.\nEdsger"));
+        screen.click_id(column);
+        assert_eq!(selected(&mut screen), "none");
+        screen.shot("deselected");
+        screen.press("down");
+        assert_eq!(selected(&mut screen), "1");
+        screen.click_id(column);
+        screen.press("escape");
+        assert_eq!(selected(&mut screen), "none");
+        screen.click_id(("row-number", 1_usize));
+        assert!(selected(&mut screen).starts_with("3\tEdsger"));
+        screen.click_id(("row-number", 1_usize));
+        assert_eq!(selected(&mut screen), "none");
+        screen.click_id(column);
+        let cell = screen.with(|window, _| window.find(("cell", 1_usize)).bounds());
+        let below = cell.center() + point(px(0.), px(300.));
+        screen.press_at(below, MouseButton::Left);
+        assert_eq!(selected(&mut screen), "none");
 
         // Columns.
         screen.right_click("born");

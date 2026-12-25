@@ -3,6 +3,7 @@
 use crate::connections::MoveTarget;
 use crate::exporting::ExportForm;
 use crate::formatter::FormatterForm;
+use crate::home::kind_picture;
 use crate::import_connections::ConnectionImport;
 use crate::lock::PinForm;
 use crate::picture::PictureForm;
@@ -150,7 +151,6 @@ pub(crate) struct AddDatabase {
 
 pub(crate) struct SaveOpen {
     pub name: Entity<InputState>,
-    pub color: String,
     pub remember_password: bool,
     pub folder: Option<i64>,
     pub error: Option<String>,
@@ -159,10 +159,8 @@ pub(crate) struct SaveOpen {
 pub(crate) enum Dialog {
     Confirm(Confirm),
     Prompt(Prompt),
-    TypePicker {
-        filter: Entity<InputState>,
-        selected: ConnectionKind,
-    },
+    /// The database type of a connection, and which one Enter chooses.
+    TypePicker(ConnectionKind),
     AddDatabase(AddDatabase),
     /// Saves the open connection, or changes how it is saved.
     Save(SaveOpen),
@@ -205,14 +203,6 @@ pub(crate) fn kind_name(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Sqlite => "SQLite",
         ConnectionKind::Redis => "Redis",
     }
-}
-
-fn matching_kinds(filter: &str) -> Vec<ConnectionKind> {
-    let filter = filter.trim().to_lowercase();
-    let mut kinds: Vec<_> = ConnectionKind::ALL.into();
-    kinds.retain(|kind| kind_name(*kind).to_lowercase().contains(&filter));
-    kinds.sort_by_key(|kind| kind_name(*kind));
-    kinds
 }
 
 impl Workspace {
@@ -506,7 +496,6 @@ impl Workspace {
             Dialog::Shortcuts(search) => Some(search),
             Dialog::Pin(form) => Some(&form.first),
             Dialog::Prompt(prompt) => Some(&prompt.input),
-            Dialog::TypePicker { filter, .. } => Some(filter),
             Dialog::AddDatabase(form) => Some(&form.name),
             Dialog::Save(form) => Some(&form.name),
             Dialog::Columns(form) => Some(&form.filter),
@@ -529,35 +518,24 @@ impl Workspace {
 
     pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
-        self.focus_tab(window, cx);
+        match self.form {
+            Some(_) => self.focus_form(window, cx),
+            None => self.focus_tab(window, cx),
+        }
         cx.notify();
     }
 
     pub(crate) fn pick_type(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.form.as_ref().map(|form| form.draft.kind);
-        let filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search connection types"));
-        // The list follows what is typed.
-        cx.observe(&filter, |this, filter, cx| {
-            let kinds = matching_kinds(&filter.read(cx).value());
-            if let Some(Dialog::TypePicker { selected, .. }) = &mut this.dialog
-                && !kinds.contains(selected)
-                && let Some(first) = kinds.first()
-            {
-                *selected = *first;
-            }
-            cx.notify();
-        })
-        .detach();
-        let selected = selected.unwrap_or_else(|| matching_kinds("")[0]);
-        self.open_dialog(Dialog::TypePicker { filter, selected }, window, cx);
+        let current = self.form.as_ref().map(|form| form.draft.kind);
+        let selected = current.unwrap_or(ConnectionKind::ALL[0]);
+        self.open_dialog(Dialog::TypePicker(selected), window, cx);
     }
 
     pub(crate) fn dialog_move(&mut self, down: bool, cx: &mut Context<Self>) {
-        let Some(Dialog::TypePicker { filter, selected }) = &mut self.dialog else {
+        let Some(Dialog::TypePicker(selected)) = &mut self.dialog else {
             return;
         };
-        let kinds = matching_kinds(&filter.read(cx).value());
+        let kinds = ConnectionKind::ALL;
         let Some(index) = kinds.iter().position(|kind| kind == selected) else {
             return;
         };
@@ -578,12 +556,10 @@ impl Workspace {
                 let submit = prompt.submit.clone();
                 self.submit_prompt(submit, window, cx);
             }
-            Some(Dialog::TypePicker { filter, selected }) => {
-                let kind = *selected;
-                if matching_kinds(&filter.read(cx).value()).contains(&kind) {
-                    self.close_dialog(window, cx);
-                    self.choose_kind(kind, window, cx);
-                }
+            Some(Dialog::TypePicker(kind)) => {
+                let kind = *kind;
+                self.close_dialog(window, cx);
+                self.choose_kind(kind, window, cx);
             }
             Some(Dialog::AddDatabase(_)) => self.add_database(window, cx),
             Some(Dialog::Save(_)) => self.save_open_connection(window, cx),
@@ -641,8 +617,14 @@ impl Workspace {
             // Has to be answered.
         } else if self.dialog.is_some() {
             self.close_dialog(window, cx);
+        } else if self.form.is_some() {
+            self.close_form(window, cx);
         } else if self.quick_search.take().is_some() || self.renaming.take().is_some() {
             self.focus.focus(window, cx);
+        } else if let Some(grid) = self.active_grid()
+            && grid.read(cx).is_focused(window)
+        {
+            grid.update(cx, |grid, cx| grid.deselect(cx));
         }
         cx.notify();
     }
@@ -656,6 +638,11 @@ impl Workspace {
         if self.quick_search.is_some() {
             let search = self.render_quick_search(cx);
             layers.push(deferred(search).with_priority(1).into_any_element());
+        }
+        // Choosing the type takes the place of the form.
+        if self.form.is_some() && !matches!(self.dialog, Some(Dialog::TypePicker(_))) {
+            let form = self.render_form(window, cx);
+            layers.push(deferred(form).with_priority(1).into_any_element());
         }
         if let Some(dialog) = &self.dialog {
             let dialog = self.render_dialog(dialog, window, cx);
@@ -824,11 +811,14 @@ impl Workspace {
                     footer.push(accept(prompt.yes.into(), ButtonKind::Primary, cx));
                     (prompt.title.clone(), true, body, footer)
                 }
-                Dialog::TypePicker { filter, selected } => (
-                    "Select Connection Type".into(),
+                Dialog::TypePicker(selected) => (
+                    match self.form {
+                        Some(_) => "Connection Type".into(),
+                        None => "New Connection".into(),
+                    },
                     true,
-                    vec![self.render_type_picker(filter, *selected, window, cx)],
-                    vec![cancel(cx), accept("Next".into(), ButtonKind::Primary, cx)],
+                    vec![self.render_types(*selected, cx)],
+                    vec![],
                 ),
                 Dialog::AddDatabase(form) => {
                     let mut body = Vec::new();
@@ -847,12 +837,7 @@ impl Workspace {
                     let mut body = Vec::new();
                     body.extend(problem(&form.error, cx).map(IntoElement::into_any_element));
                     body.push(text_field("dialog-input", &form.name, None, window, cx));
-                    body.push(self.save_options(
-                        form.folder,
-                        form.remember_password,
-                        &form.color,
-                        cx,
-                    ));
+                    body.push(self.save_options(form.folder, form.remember_password, cx));
                     let save = accept("Save".into(), ButtonKind::Primary, cx);
                     ("Save Connection".into(), true, body, vec![cancel(cx), save])
                 }
@@ -1026,6 +1011,7 @@ impl Workspace {
             Dialog::Formatter(_) => 960.,
             Dialog::Appearance => 706.,
             Dialog::Export(_) => 600.,
+            Dialog::TypePicker(_) => 400.,
             _ if wide => 504.,
             _ => 375.,
         };
@@ -1099,65 +1085,68 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn render_type_picker(
-        &self,
-        filter: &Entity<InputState>,
-        selected: ConnectionKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = theme(cx);
-        let term = filter.read(cx).value();
-        let kinds = matching_kinds(&term);
-        let none = kinds.is_empty().then(|| {
-            div()
-                .p(r(0.6))
-                .child(format!("No connection types match \"{}\"", term.trim()))
-        });
-        let rows = kinds.into_iter().map(|kind| {
-            let hover = Hsla::from(theme.palette.gray.solid(4));
+    /// The database types. A click chooses one.
+    fn render_types(&self, selected: ConnectionKind, cx: &mut Context<Self>) -> AnyElement {
+        let gray = &theme(cx).palette.gray;
+        let (strong, light) = (Hsla::from(gray.solid(12)), Hsla::from(gray.solid(10)));
+        let active = Hsla::from(gray.alpha(4));
+        let rows = ConnectionKind::ALL.into_iter().map(|kind| {
+            let hint: SharedString = match (kind, kind.default_port()) {
+                (ConnectionKind::Redis, Some(port)) => format!("Port {port}, beta").into(),
+                (_, Some(port)) => format!("Port {port}").into(),
+                (_, None) => "A file on this computer".into(),
+            };
             div()
                 .id(SharedString::from(format!("kind-{}", kind.id())))
+                .role(Role::Button)
                 .aria_label(kind_name(kind))
                 .aria_selected(kind == selected)
                 .flex()
                 .items_center()
-                .gap(r(0.6))
-                .h(r(1.8))
-                .px(r(0.6))
-                .rounded(z(4.))
+                .gap(z(12.))
+                .h(z(56.))
+                .px(z(10.))
+                .rounded(z(10.))
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover))
+                .when(kind == selected, |this| this.bg(active))
+                .child(kind_picture(kind, 38.))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(strong)
+                                .child(kind_name(kind)),
+                        )
+                        .child(div().text_size(r(0.85)).text_color(light).child(hint)),
+                )
                 .when(kind == selected, |this| {
-                    this.bg(Hsla::from(theme.palette.gray.solid(5)))
+                    let arrow = icon(icons::CHEVRON_RIGHT).text_size(z(20.));
+                    this.child(arrow.text_color(light))
                 })
-                .child(database_icon(kind.id(), 17.5, cx))
-                .child(kind_name(kind))
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    if let Some(Dialog::TypePicker { selected, .. }) = &mut this.dialog {
+                // The mouse and the arrow keys move the same highlight.
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if let Some(Dialog::TypePicker(selected)) = &mut this.dialog
+                        && *over
+                    {
                         *selected = kind;
+                        cx.notify();
                     }
-                    if event.click_count() > 1 {
-                        this.accept_dialog(window, cx);
-                    }
-                    cx.notify();
+                }))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_dialog(window, cx);
+                    this.choose_kind(kind, window, cx);
                 }))
                 .seen()
         });
+        // The highlight reaches out, so that the pictures line up with the title.
         div()
             .flex()
             .flex_col()
-            .h(r(22.))
-            .gap(r(0.6))
-            .child(text_field("dialog-input", filter, None, window, cx))
-            .child(
-                div()
-                    .id("kinds")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(rows)
-                    .children(none),
-            )
+            .gap(z(2.))
+            .mx(z(-10.))
+            .children(rows)
             .into_any_element()
     }
 

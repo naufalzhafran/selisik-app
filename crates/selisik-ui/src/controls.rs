@@ -535,27 +535,6 @@ pub fn error_box(id: impl Into<ElementId>, error: impl Into<SharedString>, cx: &
         .seen()
 }
 
-/// The color a connection is marked with, by its stored name. `default` has none.
-pub fn label_color(name: &str, theme: &Theme) -> Option<Color> {
-    let palette = &theme.palette;
-    let scale = match name {
-        "red" => &palette.red,
-        "orange" => &palette.orange,
-        "yellow" => &palette.yellow,
-        "green" => &palette.green,
-        "blue" => &palette.blue,
-        "purple" => &palette.purple,
-        "pink" => &palette.pink,
-        _ => return None,
-    };
-    Some(scale.solid(9))
-}
-
-/// The stored names of the colors a connection can have, in order.
-pub const LABEL_COLORS: [&str; 8] = [
-    "default", "red", "orange", "yellow", "green", "blue", "purple", "pink",
-];
-
 /// One of a row of pills, such as the parts of a table's structure.
 pub fn pill(
     id: impl Into<ElementId>,
